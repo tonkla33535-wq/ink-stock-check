@@ -12,7 +12,7 @@ class Camera {
     const end = () => { if (this.p !== p) return; this.p = null; this.failed = Date.now(); this.err = /401|403|unauthorized|forbidden/i.test(err) ? 'ชื่อผู้ใช้หรือรหัสผ่านของกล้องไม่ถูกต้อง' : /404|not found/i.test(err) ? 'กล้องไม่รู้จักเส้นทางนี้ ตรวจส่วนท้ายของที่อยู่ RTSP' : 'ต่อกล้องไม่ได้ ตรวจ IP ของกล้อง และให้คอมอยู่วงเน็ตเดียวกัน'; };
     p.on('error', end); p.on('close', end);
   }
-  async read(wait = 12000) { // คืนภาพที่ใหม่ไม่เกิน 5 วินาที
+  async read(wait = 25000) { // คืนภาพที่ใหม่ไม่เกิน 5 วินาที
     if (!this.url) throw new Error('ยังไม่ได้ใส่ที่อยู่กล้อง');
     const keep = () => { clearTimeout(this.t); this.t = setTimeout(() => this.stop(), this.idle); this.t.unref(); };
     for (const t0 = Date.now(); Date.now() - t0 < wait;) { keep(); if (Date.now() - this.at < 5000 && this.frame) return this.frame; if (!this.p) { if (this.err && this.failed >= t0) break; if (!this.failed || Date.now() - this.failed > 3000 || !this.err) this.start(); } await new Promise(r => setTimeout(r, 100)); }
