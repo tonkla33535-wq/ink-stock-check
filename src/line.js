@@ -3,12 +3,15 @@ const { randomUUID } = require('crypto'), Rules = require('../web/rules.js');
 const API = process.env.STOCK_LINE_API || 'https://api.line.me';
 const when = t => new Date(t).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
+// เรื่องที่เลือกให้แจ้งได้ ค่าเริ่มต้นคือเฉพาะตอนหมึกเปลี่ยน
+const ON = { move: true, low: true, ev: true, miss: false, off: false }, KD = { in: 'รับเข้า', out: 'เบิก', count: 'ตรวจนับ' };
 /* ตัดสินว่ามีเรื่องใหม่อะไรต้องแจ้ง done = เรื่องที่แจ้งไปแล้ว เรื่องที่จบแล้วถูกถอดออกเพื่อให้แจ้งใหม่ได้เมื่อเกิดซ้ำ */
-function decide(done, { items, events, shelf }, now = Date.now()) {
-  const cur = {}; for (const i of Object.values(items)) if (i.qty <= i.min) cur['low:' + i.code] = `${i.name} เหลือ ${i.qty} (ขั้นต่ำ ${i.min}) ควรสั่งซื้อ`;
-  for (const [id, e] of Object.entries(events)) if (Array.isArray(e.ch) && now > e.at + Rules.GRACE && now - e.at < 2 * 864e5) { const o = Rules.open(e, items); if (o.length) cur['ev:' + id] = `${o.map(c => (items[c.code] ? items[c.code].name : c.code) + ' ' + Rules.DIR[c.dir]).join(', ')} เมื่อ ${when(e.at)} แต่ไม่พบรายการเบิกหรือรับเข้า`; }
-  for (const i of Rules.missing(shelf.last, items)) cur['miss:' + i.code] = `${i.name} ยอดไม่ตรง ระบบมี ${shelf.last.miss[i.code].qty} กล้องเห็น ${shelf.last.miss[i.code].n}`;
-  if (Rules.offline(shelf.watch, shelf.last, now)) cur.off = `กล้องไม่ได้ตรวจชั้นตั้งแต่ ${when(Rules.lastOk(shelf.watch, shelf.last))}`;
+function decide(done, { items, events, shelf }, now = Date.now(), on = ON, since = now) {
+  const cur = {}; if (on.move) for (const [code, i] of Object.entries(items)) for (const m of i.log || []) if (m.at > since && now - m.at < 2 * 864e5) cur[`mv:${code}/${m.id}`] = `${i.name} ${KD[m.k] || m.k} ${m.k === 'count' ? 'ได้ ' + m.b : Math.abs(m.d) + ' เหลือ ' + m.b} กล่อง โดย ${m.p}${m.dp ? ' แผนก' + m.dp.replace(/^แผนก/, '') : ''}`;
+  if (on.low) for (const i of Object.values(items)) if (i.qty <= i.min) cur['low:' + i.code] = `${i.name} เหลือ ${i.qty} (ขั้นต่ำ ${i.min}) ควรสั่งซื้อ`;
+  if (on.ev) for (const [id, e] of Object.entries(events)) if (Array.isArray(e.ch) && now > e.at + Rules.GRACE && now - e.at < 2 * 864e5) { const o = Rules.open(e, items); if (o.length) cur['ev:' + id] = `${o.map(c => (items[c.code] ? items[c.code].name : c.code) + ' ' + Rules.DIR[c.dir]).join(', ')} เมื่อ ${when(e.at)} แต่ไม่พบรายการเบิกหรือรับเข้า`; }
+  if (on.miss) for (const i of Rules.missing(shelf.last, items)) cur['miss:' + i.code] = `${i.name} ยอดไม่ตรง ระบบมี ${shelf.last.miss[i.code].qty} กล้องเห็น ${shelf.last.miss[i.code].n}`;
+  if (on.off && Rules.offline(shelf.watch, shelf.last, now)) cur.off = `กล้องไม่ได้ตรวจชั้นตั้งแต่ ${when(Rules.lastOk(shelf.watch, shelf.last))}`;
   const keep = (done || []).filter(k => k in cur), fresh = Object.keys(cur).filter(k => !keep.includes(k));
   return { keep, fresh, text: fresh.map(k => '• ' + cur[k]).join('\n') };
 }
@@ -25,12 +28,12 @@ class Notifier {
   start(ms = 60000) { const f = () => this.tick().catch(e => console.error('line', e.message)); this.t = setInterval(f, ms); this.store.on('change', () => { clearTimeout(this.d); this.d = setTimeout(f, 3000); }); f(); }
   stop() { clearInterval(this.t); clearTimeout(this.d); }
   async tick(now = Date.now()) {
-    const { line, lineTo } = this.cfg(); if (!line || this.busy || now < this.wait) return; this.busy = true;
+    const { line, lineTo, notify } = this.cfg(); if (!line || this.busy || now < this.wait) return; this.busy = true;
     try {
-      const s = this.store, d = decide(s.kv('notified'), { items: s.col('items'), events: s.col('events'), shelf: s.col('shelf') }, now); if (!d.fresh.length) { s.kv('notified', d.keep); return; }
+      const s = this.store; let since = s.kv('moveSince'); if (!since) s.kv('moveSince', since = now); const d = decide(s.kv('notified'), { items: s.col('items'), events: s.col('events'), shelf: s.col('shelf') }, now, { ...ON, ...notify }, since); if (!d.fresh.length) { s.kv('notified', d.keep); return; }
       const k = d.fresh.join(); if (!this.key || this.key.k !== k) this.key = { k, id: randomUUID() };
       try { await send(line, lineTo, 'แจ้งเตือนสต็อก\n' + d.text, this.key.id); s.kv('notified', [...d.keep, ...d.fresh]); s.kv('lineLast', { at: now, ok: true, msg: 'ส่งสำเร็จ' }); } catch (e) { this.wait = now + 5 * 60000; s.kv('lineLast', { at: now, ok: false, msg: e.message }); }
     } finally { this.busy = false; }
   }
 }
-module.exports = { decide, send, botInfo, Notifier };
+module.exports = { decide, send, botInfo, Notifier, ON };
