@@ -1,0 +1,393 @@
+{
+const $ = i => document.getElementById(i), view = $('view');
+const el = (t, p = {}, ...k) => { const e = document.createElement(t); for (const [a, v] of Object.entries(p)) a in e && a !== 'list' && a !== 'style' ? e[a] = v : e.setAttribute(a, v); e.append(...k.filter(x => x != null)); return e; };
+const ST = { has: 'มี', low: 'เหลือน้อย', empty: 'หมด' }, SC = { has: '#0089bd', low: '#ffd21f', empty: '#cf0a68' }, KD = { in: 'รับเข้า', out: 'เบิก', count: 'ตรวจนับ' };
+const SAMPLE = [['A', 'หมึกรุ่น A', '#0089bd', 2], ['B', 'หมึกรุ่น B', '#cf0a68', 1], ['C', 'หมึกรุ่น C', '#ffd21f', 2], ['D', 'หมึกรุ่น D', '#17181c', 3]];
+const SR = { A: [.08, .1, .38, .32], B: [.54, .1, .38, .32], C: [.08, .56, .38, .32], D: [.54, .56, .38, .32] };
+let db, items = null, conf = null, last = null, draft = {}, cur = '', off = [];
+const me = Math.random().toString(36).slice(2), uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8), sleep = t => new Promise(r => setTimeout(r, t));
+const ls = (k, v) => { try { return v === undefined ? localStorage.getItem('ink-' + k) || '' : localStorage.setItem('ink-' + k, v); } catch { return ''; } };
+const when = t => new Date(t).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+let mt; const say = (t, bad) => { clearTimeout(mt); $('msg').replaceChildren(el('p', { className: bad ? 'bad' : '', textContent: t })); mt = setTimeout(() => $('msg').replaceChildren(), bad ? 12000 : 6000); };
+const why = e => (e && e.th) || 'บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง';
+const E = th => Object.assign(new Error(th), { th });
+const guard = (b, f) => async ev => { ev && ev.preventDefault && ev.preventDefault(); if (b.disabled) return; b.disabled = true; try { await f(ev); } catch (e) { console.warn(e && (e.code || e.message)); say(why(e), 1); } finally { b.disabled = false; } };
+const list = () => Object.values(items || {}).sort((a, b) => a.code.localeCompare(b.code, 'th', { numeric: true }));
+const missing = () => { const m = new Set(Rules.missing(last, items || {})); return list().filter(i => m.has(i)); };
+// ผลที่กล้องเห็นต่อรุ่น: { n, s สถานะ, f ความกว้าง, a พื้นที่, by: ai|user|area, pts, sure }
+/* เหตุการณ์จากกล้องวงจรปิด: { at, from, ch: [{ code, dir: -1 ลดลง | 1 เพิ่มขึ้น | 0 เปลี่ยน }], ack } ภาพแยกไว้ใน eventpics */
+let events = [], base0 = null, wat = null; const { GRACE, DIR } = Rules, admin = () => Local.info.admin;
+const logged = (e, c) => Rules.logged(e, c, items), open_ = e => Rules.open(e, items), alerts = () => events.filter(e => Date.now() > e.at + GRACE && open_(e).length);
+const nameOf = c => items[c] ? items[c].name : c, offline = () => Rules.offline(wat, last, Date.now());
+const sees = i => { const s = last && last.v === 3 && last.seen[i.code]; return s ? s.n : null; };
+const tol = (by, q) => by === 'user' ? 0 : by === 'ai' ? (q < 10 ? 0 : Math.round(q * .06)) : by === 'area' ? Math.max(q > 3 ? 1 : 0, Math.round(q * .15)) : Math.max(1, Math.round(q * .3));
+const differs = (n, q, by) => !n !== !q || Math.abs(n - q) > tol(by, q);
+const PROMPT = `แต่ละภาพคือหนึ่งช่องของชั้นวางตลับหมึก เรียงตามรายการด้านล่าง วางลึกแค่ชิ้นเดียวจึงไม่มีชิ้นซ่อนข้างหลัง แต่อาจซ้อนขึ้นไปหลายชั้น เอียง หรือเหลื่อมกัน
+หนึ่งห่อคือหนึ่งชิ้น อาจเป็นห่อถุงลมใสเป็นลอน ห่อถุงดำทึบ หรือกล่อง
+ระวัง: ถุงลมหนึ่งห่อมีลอนและแสงสะท้อนเป็นเส้นขนานหลายเส้น ทั้งแนวตั้งและแนวนอน เส้นเหล่านั้นไม่ใช่หลายชิ้น ให้ดูขอบนอกของทั้งห่อว่าต่อเนื่องเป็นก้อนเดียว ห่อดำที่แทรกระหว่างห่อใสนับเป็นหนึ่งชิ้นต่อหนึ่งก้อน
+ไล่ทีละชิ้นจากล่างขึ้นบน ซ้ายไปขวา รวมชิ้นที่ถูกบังบางส่วน ไม่นับป้ายกระดาษ และไม่นับของในช่องข้างเคียงหรือชั้นอื่นที่ติดมาที่ขอบภาพ ช่องว่างตอบรายการว่าง
+ตอบเป็น JSON array เท่านั้น หนึ่ง object ต่อหนึ่งภาพ ตามลำดับภาพ items มีหนึ่งคู่ [x,y] ต่อหนึ่งชิ้น เป็นจุดกลางของชิ้น หน่วย 0-100 ของความกว้างและความสูงภาพ sure เป็น false ถ้าแยกชิ้นได้ไม่ชัด
+ตัวอย่าง: [{"image":1,"items":[[12,80],[40,78]],"sure":true}]
+ภาพทั้งหมด:
+`;
+const slotBox = ([x, y, w, h]) => [x - w * .02, y, w * 1.04, h * 1.06], blobOf = u => { const b = atob(u.split(',')[1]), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return new Blob([a], { type: 'image/jpeg' }); };
+const small = c => { const o = Vision.mk(700, Math.round(700 * c.height / c.width)); o.getContext('2d').drawImage(c, 0, 0, o.width, o.height); return o.toDataURL('image/jpeg', .8); };
+async function learn(code, n) { // จำภาพช่องล่าสุดเป็นตัวอย่างของรุ่นนี้
+  if (!(n > 0) || !last || last.v !== 3 || !last.rects[code] || !(last.seen[code] && last.seen[code].n)) return false; let img = cam.shotAt === last.at && cam.crops && cam.crops[code];
+  if (!img) { const i = await loadImg(last.img), [x, y, w, h] = slotBox(last.rects[code]), c = Vision.mk(700, Math.round(700 * h * i.naturalHeight / (w * i.naturalWidth))); c.getContext('2d').drawImage(i, x * i.naturalWidth, y * i.naturalHeight, w * i.naturalWidth, h * i.naturalHeight, 0, 0, c.width, c.height); img = c.toDataURL('image/jpeg', .85); }
+  await db.doc('examples/' + code).set({ n, img, at: Date.now() }); return true;
+}
+const aiWhy = e => (e && e.th) || 'Claude นับไม่สำเร็จ ลองใหม่ หรือใช้ตรวจแบบเร็ว';
+async function aiCount(shot, L, use, ar) { // คืนรายการ { n, pts, sure } ตามลำดับ use
+  if (!Local.info.claude) throw E('ใส่ Claude API key ในหน้าตั้งค่าก่อน หรือใช้ตรวจแบบเร็ว'); const sample = await claude.use('sample'), lim = sample && await sample.limits().catch(() => null); if (!lim || !lim.images) throw E('หน้านี้ใช้ Claude นับไม่ได้ ลองเปิดในเว็บเบราว์เซอร์ หรือใช้ตรวจแบบเร็ว');
+  // ตัวอย่างที่ผู้ใช้ยืนยันแล้วของแต่ละรุ่น ส่งไปคู่กับภาพช่องให้รู้ว่าหนึ่งชิ้นหน้าตาอย่างไร
+  const max = Math.min(6, lim.images.maxCount || 1), ex = {}; for (const d of (await db.collection('examples').get().catch(() => ({ docs: [] }))).docs) { const v = d.data(); if (v.n > 0 && /^data:image\/jpeg;base64,/.test(v.img)) ex[d.id] = v; }
+  const out = [], parts = []; let room = 0; for (const i of use) { const c = 1 + (ex[i.code] && max > 1 ? 1 : 0); if (c > room) { parts.push([]); room = max; } parts[parts.length - 1].push(i); room -= c; }
+  cam.crops = {}; let p = 0;
+  for (const part of parts) {
+    say(`Claude กำลังนับ ${p + 1}-${p + part.length} จาก ${use.length} ช่อง อาจใช้เวลาถึง 1 นาที`); clearTimeout(mt); p += part.length;
+    const R = part.map(i => slotBox(i.rect)), cvs = R.map(r => Vision.slot(shot, L.q, L.H, r, ar, 1000)), images = await Promise.all(cvs.map(c => new Promise(k => c.toBlob(k, 'image/jpeg', .9)))); part.forEach((i, k) => cam.crops[i.code] = small(cvs[k]));
+    let q = part.map((i, k) => `ภาพ ${k + 1}: รุ่น ${i.code}` + (i.look ? ` หนึ่งชิ้นของรุ่นนี้คือ ${JSON.stringify(String(i.look).slice(0, 200))}` : '')).join('\n');
+    if (max > 1) for (const i of part) if (ex[i.code]) { images.push(blobOf(ex[i.code].img)); q += `\nภาพ ${images.length}: ตัวอย่างอ้างอิง ไม่ต้องนับและไม่ต้องตอบ เป็นช่องของรุ่น ${i.code} ที่ผู้ใช้นับของจริงแล้วว่ามี ${ex[i.code].n} ชิ้นพอดี ใช้ดูว่าหนึ่งชิ้นของรุ่นนี้หน้าตาอย่างไรและกว้างเท่าไร แล้วนับภาพช่องของรุ่นนี้ตามเกณฑ์เดียวกัน`; }
+    let a; try { a = await sample.json(PROMPT + q + `\nตอบเฉพาะภาพ 1 ถึง ${part.length}`, { images, cache: false }); } catch (e) { throw E(aiWhy(e)); }
+    if (!Array.isArray(a) && part.length === 1) a = [a];
+    part.forEach((i, k) => {
+      const o = Array.isArray(a) && (a.find(x => x && x.image === k + 1) || (a.length === part.length ? a[k] : null)); if (!o || !Array.isArray(o.items) || o.items.length > 200) throw E('Claude ตอบไม่ครบทุกช่อง ลองใหม่อีกครั้ง');
+      const [x, y, w, h] = R[k], pts = o.items.filter(q => Array.isArray(q) && q.length > 1 && q.every(Number.isFinite)).map(q => [x + w * q[0] / 100, y + h * q[1] / 100].map(v => +Math.max(0, Math.min(1, v)).toFixed(3))); if (pts.length !== o.items.length) throw E('Claude ตอบผิดรูปแบบ ลองใหม่อีกครั้ง');
+      out.push({ n: pts.length, pts: pts.flat(), sure: o.sure !== false });
+    });
+  } return out;
+}
+const btn = (t, f, c = '') => { const b = el('button', { type: 'button', className: c, textContent: t }); b.onclick = guard(b, f); return b; };
+const chip = i => el('span', { className: 'chip', style: 'background:' + (/^#[0-9a-f]{6}$/i.test(i.color) ? i.color : '#888') });
+
+// บันทึกทีละคนต่อรุ่น: จองเอกสารสั้น ๆ อ่านยอดล่าสุด แล้วเขียนยอดกับประวัติพร้อมกัน
+async function locked(ref, fn) {
+  for (let t = Date.now(); ;) { const r = await ref.acquire({ holder: me, ttlMs: 4000 }); if (r.acquired) break; if (Date.now() - t > 12000) throw E('มีคนกำลังบันทึกรุ่นนี้อยู่ ลองใหม่อีกครั้ง'); await sleep(400 + Math.random() * 400); }
+  const s = await ref.get(); if (!s.exists || !s.data().name) throw E('ไม่พบหมึกรุ่นนี้');
+  return fn(s.data());
+}
+async function move(code, kind, n, person, dept, id) {
+  if (!Number.isInteger(n) || n < (kind === 'count' ? 0 : 1) || n > 9999) throw E('จำนวนไม่ถูกต้อง');
+  if (!person.trim()) throw E('กรุณาใส่ชื่อ'); if (kind === 'out' && !dept.trim()) throw E('กรุณาใส่แผนก');
+  const ref = db.doc('items/' + code);
+  return locked(ref, async it => {
+    let log = [...(it.log || [])]; const old = log.find(x => x.id === id); if (old) return old.b;
+    const d = kind === 'in' ? n : kind === 'out' ? -n : n - it.qty, b = it.qty + d;
+    if (b < 0) throw E(`ในระบบเหลือ ${it.qty} กล่อง เบิก ${n} ไม่ได้ ถ้าของจริงมีมากกว่านี้ให้ตรวจนับก่อน`);
+    if (log.length >= 400) { await db.doc('archive/' + code + '-' + log[0].id).set({ code, log: log.slice(0, 200) }); log = log.slice(200); }
+    log.push({ id, at: Date.now(), k: kind, d, b, p: person.trim().slice(0, 60), dp: kind === 'out' ? dept.trim().slice(0, 60) : '' });
+    await ref.update(kind === 'count' ? { qty: b, log, counted: Date.now() } : { qty: b, log }); return b;
+  });
+}
+
+/* ---------- หน้าต่าง ๆ ---------- */
+const V = {};
+let pre = null; const recount = (i, c = '') => { const a = el('a', { className: c, href: '#ink-' + i.code }, 'นับจริงแล้วแก้ยอด'); a.onclick = () => { pre = { kind: 'count', from: last.at, n: last.miss[i.code] ? last.miss[i.code].n : i.qty }; }; return a; };
+V.stock = () => {
+  const draw = () => {
+    const L = list(), M = missing(), k = [el('h1', {}, 'หมึกคงเหลือ')];
+    if (!L.length) k.push(el('p', {}, 'ยังไม่มีรุ่นหมึก เริ่มใช้จริงได้เลย หรือใส่ข้อมูลตัวอย่างเพื่อลองก่อน แล้วลบทีหลังได้'), el('div', { className: 'btns' }, el('a', { className: 'btn', href: '#items' }, 'เพิ่มรุ่นหมึก'), admin() ? btn('ใส่ข้อมูลตัวอย่าง', sample, 'alt') : ''));
+    else k.push(el('p', { className: 'sub' }, last ? `กล้องตรวจล่าสุด ${when(last.at)}: ${last.msg}` : 'แตะรุ่นหมึกเพื่อเบิกหรือรับเข้า'));
+    if (offline()) k.push(el('div', { className: 'note miss' }, el('strong', {}, 'กล้องวงจรปิดไม่ได้ตรวจชั้น'), el('p', {}, `ตรวจสำเร็จล่าสุด ${when(Rules.lastOk(wat, last))} ${wat.note || 'ดูว่ากล้องเปิดอยู่และไม่มีอะไรบัง'}`)));
+    for (const e of alerts().slice(0, 3)) k.push(el('div', { className: 'note miss' }, el('strong', {}, open_(e).map(c => `${nameOf(c.code)} ${DIR[c.dir]}`).join(', ')), el('p', {}, `กล้องเห็นเมื่อ ${when(e.at)} แต่ไม่พบรายการในระบบ`), el('a', { className: 'btn', href: '#shelf' }, 'ดูภาพ')));
+    for (const i of M) k.push(el('div', { className: 'note miss' }, el('strong', {}, i.name + ' ยอดไม่ตรงกัน'), el('p', {}, `ตอนตรวจ ระบบมี ${last.miss[i.code].qty} ชิ้น แต่กล้องเห็น ${last.miss[i.code].n} ชิ้น อาจมีคนลืมกดเบิกหรือรับเข้า`), recount(i, 'btn')));
+    for (const i of L) { const s = last && last.seen && last.seen[i.code], b = el('i', { style: `width:${Math.min(100, i.qty * 100 / Math.max(i.cap, i.min * 2, 1))}%` }); b.style.background = i.color; k.push(el('a', { className: 'row', href: '#ink-' + i.code }, chip(i), el('span', {}, i.name, el('small', {}, s && sees(i) != null ? (sees(i) ? `กล้องเห็น ${sees(i)} ชิ้น` : 'กล้องเห็นช่องว่าง') : 'กล้องยังไม่ได้ตรวจ')), el('span', { className: 'bar' }, b), el('strong', {}, String(i.qty)), el('span', { className: 'tag' + (i.qty <= i.min ? '' : ' off') }, 'สั่งซื้อ'))); }
+    view.replaceChildren(...k);
+  }; draw(); return draw;
+};
+V.ink = code => {
+  if (!items[code]) { view.replaceChildren(el('h1', {}, 'ไม่พบหมึกรุ่นนี้'), el('a', { href: '#stock' }, 'กลับไปหน้าคงเหลือ')); return () => items[code] && show(); }
+  const i = items[code], q = el('strong', {}, String(i.qty)); let id = uid(), kind = draft.kind || (missing().includes(i) ? 'count' : 'out');
+  const n = el('input', { id: 'n', type: 'number', inputMode: 'numeric', min: 1, max: 9999, value: draft.n ?? 1, required: true }), nl = el('label', { htmlFor: 'n' });
+  const p = el('input', { id: 'person', maxLength: 60, value: draft.person || ls('person'), required: true, autocomplete: 'name' }), d = el('input', { id: 'dept', maxLength: 60, value: draft.dept || ls('dept') }), dw = el('div', {}, el('label', { htmlFor: 'dept' }, 'แผนก'), d);
+  const mode = () => { const c = kind === 'count'; n.min = c ? 0 : 1; nl.textContent = c ? 'นับของจริงได้กี่กล่อง' : 'จำนวนกล่อง'; dw.hidden = kind !== 'out'; d.required = kind === 'out'; };
+  const seg = el('fieldset', { className: 'seg' }, el('legend', {}, 'ทำรายการ'), ...Object.entries({ out: 'เบิก', in: 'รับเข้า', count: 'ตรวจนับ' }).map(([k, t]) => { const r = el('input', { type: 'radio', name: 'kind', value: k, checked: k === kind }); r.onchange = () => { kind = k; id = uid(); mode(); }; return el('label', {}, r, el('span', {}, t)); }));
+  const st = (t, v, a) => { const b = el('button', { type: 'button', className: 'alt', textContent: t, ariaLabel: a }); b.onclick = () => n.value = Math.max(+n.min, Math.min(9999, (+n.value || 0) + v)); return b; };
+  const ok = el('button', { className: 'big', textContent: 'ยืนยัน' }), f = el('form', {}, seg, nl, el('div', { className: 'step' }, st('−', -1, 'ลดจำนวน'), n, st('+', 1, 'เพิ่มจำนวน')), el('label', { htmlFor: 'person' }, 'ชื่อผู้ทำรายการ'), p, dw, ok);
+  f.onsubmit = guard(ok, async () => { const k = kind, b = await move(code, k, +n.value, p.value, d.value, id); if (k === 'count' && from && last && last.at === from && Date.now() - from < 18e5) await learn(code, b).catch(() => { }); ls('person', p.value); ls('dept', d.value); id = uid(); n.value = 1; say(`บันทึก${KD[k]}แล้ว ${i.name} เหลือ ${b} กล่อง`); });
+  const from = draft.from; draft = {}; mode();
+  const hero = el('div', { className: 'hero' }, el('h1', {}, i.name), el('div', {}, 'คงเหลือ ', q, ' กล่อง')); hero.style.borderColor = i.color;
+  view.replaceChildren(el('div', { className: 'narrow' }, hero, f)); return () => { if (items[code]) q.textContent = items[code].qty; };
+};
+V.history = () => {
+  const draw = () => {
+    const R = list().flatMap(i => (i.log || []).map(m => ({ ...m, name: i.name }))).sort((a, b) => b.at - a.at);
+    const save = async rows => { const dl = await claude.use('downloads'); if (!dl) throw E('ดาวน์โหลดไม่ได้ในหน้านี้ ลองเปิดในเว็บเบราว์เซอร์'); const c = v => '"' + String(v).replace(/^[=+@\t\r]|^-(?!\d+$)/, "'$&").replace(/"/g, '""') + '"'; try { await dl.save({ filename: rows[0], data: '\ufeff' + rows[1].map(r => r.map(c).join(',')).join('\r\n') }); } catch (e) { if (e.code !== 'declined') throw E('ดาวน์โหลดไม่สำเร็จ ลองเปิดในเว็บเบราว์เซอร์บนคอมพิวเตอร์'); } };
+    const ts = t => { const d = new Date(t), z = x => String(x).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+    view.replaceChildren(el('h1', {}, 'ประวัติ'), el('div', { className: 'btns' },
+      btn('ดาวน์โหลดประวัติ', async () => { const a = await db.collection('archive').get(), old = a.docs.flatMap(d => d.data().log.map(m => ({ ...m, name: (items[d.data().code] || {}).name || d.data().code }))), seen = new Set(); const all = [...old, ...R].filter(m => !seen.has(m.id) && seen.add(m.id)).sort((x, y) => x.at - y.at); await save(['ink-history.csv', [['เวลา', 'หมึก', 'ประเภท', 'จำนวน', 'คงเหลือ', 'ผู้ทำรายการ', 'แผนก'], ...all.map(m => [ts(m.at), m.name, KD[m.k], m.d, m.b, m.p, m.dp])]]); }, 'alt'),
+      btn('ดาวน์โหลดยอดคงเหลือ', () => save(['ink-stock.csv', [['รหัส', 'ชื่อ', 'คงเหลือ', 'ขั้นต่ำ', 'ควรสั่งซื้อ'], ...list().map(i => [i.code, i.name, i.qty, i.min, i.qty <= i.min ? 'ใช่' : ''])]]), 'alt')),
+      R.length ? el('div', { className: 'scroll' }, el('table', {}, el('thead', {}, el('tr', {}, ...['เวลา', 'หมึก', 'ประเภท', 'จำนวน', 'คงเหลือ', 'ผู้ทำรายการ', 'แผนก'].map(t => el('th', {}, t)))), el('tbody', {}, ...R.slice(0, 200).map(m => el('tr', {}, ...[when(m.at), m.name, KD[m.k], (m.d > 0 ? '+' : '') + m.d, m.b, m.p, m.dp].map(t => el('td', {}, String(t)))))))) : el('p', {}, 'ยังไม่มีรายการ แตะรุ่นหมึกในหน้าคงเหลือเพื่อเริ่มรับเข้าหรือเบิก'));
+  }; draw(); return draw;
+};
+// ป้าย QR: ขนาดเป็นมิลลิเมตรบนกระดาษ A4
+const LS = { s: ['เล็ก 6 × 3.5 ซม.', 60, 35, 3, 7], m: ['กลาง 9 × 5 ซม.', 90, 50, 2, 5], l: ['ใหญ่ 18 × 8.5 ซม.', 180, 85, 1, 3] }, lab = { size: 'm', n: {} }, K = 8; // K = จุดต่อมิลลิเมตร
+const labCount = c => lab.n[c] ?? 1;
+function drawLabel(c, i, x, y, w, h) {
+  const q = qrcode(0, 'M'); q.addData(Local.info.base + '/#ink-' + i.code); q.make(); const m = q.getModuleCount(), bar = h * .08, s = Math.floor((h - bar - 2 * K) / (m + 6)), side = s * m, qx = Math.round(x + s * 4), qy = Math.round(y + bar + (h - bar - side) / 2);
+  c.fillStyle = '#fff'; c.fillRect(x, y, w, h); c.fillStyle = i.color; c.fillRect(x, y, w, bar); c.fillStyle = '#000'; for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) if (q.isDark(a, b)) c.fillRect(qx + b * s, qy + a * s, s, s);
+  c.strokeStyle = '#999'; c.lineWidth = 2; c.strokeRect(x, y, w, h); const tx = qx + side + s * 4, tw = x + w - tx - 2 * K; let f = h * .17; const F = () => c.font = `600 ${f}px Kanit,"Noto Sans Thai",sans-serif`; F(); while (c.measureText(i.name).width > tw && f > h * .08) { f *= .94; F(); }
+  c.fillStyle = '#17181c'; c.fillText(i.name, tx, y + h * .47, tw); c.font = `${h * .085}px "IBM Plex Sans Thai","Noto Sans Thai",sans-serif`; c.fillText('รหัส ' + i.code, tx, y + h * .62, tw); c.fillText('สแกนเพื่อเบิก/รับเข้า', tx, y + h * .76, tw);
+}
+function labelPages() {
+  const [, w, h, cols, rows] = LS[lab.size], all = list().flatMap(i => Array(labCount(i.code)).fill(i)), out = [], per = cols * rows, gap = 4, x0 = (210 - cols * w - (cols - 1) * gap) / 2, y0 = (297 - rows * h - (rows - 1) * gap) / 2;
+  for (let p = 0; p < all.length; p += per) { const cv = Vision.mk(210 * K, 297 * K), c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); all.slice(p, p + per).forEach((i, n) => drawLabel(c, i, Math.round((x0 + n % cols * (w + gap)) * K), Math.round((y0 + Math.floor(n / cols) * (h + gap)) * K), w * K, h * K)); out.push(cv); }
+  return out;
+}
+async function toPdf(pages) { // PDF แบบง่าย หนึ่งรูปต่อหน้า A4
+  const enc = new TextEncoder(), parts = [], off = []; let len = 0; const put = d => { const u = typeof d === 'string' ? enc.encode(d) : d; parts.push(u); len += u.length; }, obj = (n, f) => { off[n] = len; put(n + ' 0 obj\n'); f(); put('\nendobj\n'); };
+  put('%PDF-1.4\n'); obj(1, () => put('<</Type/Catalog/Pages 2 0 R/ViewerPreferences<</PrintScaling/None>>>>')); obj(2, () => put(`<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_, i) => 3 + i * 3 + ' 0 R').join(' ')}]>>`));
+  for (const [i, cv] of pages.entries()) { const n = 3 + i * 3, j = new Uint8Array(await (await new Promise(r => cv.toBlob(r, 'image/jpeg', .93))).arrayBuffer()), t = 'q 595.276 0 0 841.89 0 0 cm /I Do Q'; obj(n, () => put(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.276 841.89]/Resources<</XObject<</I ${n + 1} 0 R>>>>/Contents ${n + 2} 0 R>>`)); obj(n + 1, () => { put(`<</Type/XObject/Subtype/Image/Width ${cv.width}/Height ${cv.height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${j.length}>>stream\n`); put(j); put('\nendstream'); }); obj(n + 2, () => put(`<</Length ${t.length}>>stream\n${t}\nendstream`)); }
+  const x = len, N = 3 + pages.length * 3; put(`xref\n0 ${N}\n0000000000 65535 f \n` + off.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer<</Size ${N}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`); return new Blob(parts, { type: 'application/pdf' });
+}
+V.labels = () => {
+  const rows = el('div'), prev = el('div', { className: 'sheets' }), sum = el('p', { className: 'sub' }); let sig;
+  const paint = () => { const P = labelPages(), n = list().reduce((a, i) => a + labCount(i.code), 0); sum.textContent = n ? `รวม ${n} ป้าย ใช้กระดาษ A4 ${P.length} แผ่น` : 'ยังไม่ได้เลือกป้าย ใส่จำนวนอย่างน้อย 1'; prev.replaceChildren(...P.slice(0, 4).map((c, i) => { c.setAttribute('role', 'img'); c.setAttribute('aria-label', 'ตัวอย่างแผ่นที่ ' + (i + 1)); return c; }), ...(P.length > 4 ? [el('p', {}, `และอีก ${P.length - 4} แผ่น`)] : [])); };
+  const seg = el('fieldset', { className: 'seg' }, el('legend', {}, 'ขนาดป้าย'), ...Object.entries(LS).map(([k, v]) => { const r = el('input', { type: 'radio', name: 'size', value: k, checked: k === lab.size }); r.onchange = () => { lab.size = k; paint(); }; return el('label', {}, r, el('span', {}, v[0])); }));
+  const setAll = v => { list().forEach(i => lab.n[i.code] = v); sig = 0; draw(); };
+  const save = async (name, data) => { const dl = await claude.use('downloads'); if (!dl) throw E('ดาวน์โหลดไม่ได้ในหน้านี้ ลองเปิดในเว็บเบราว์เซอร์'); try { await dl.save({ filename: name, data }); return true; } catch (e) { if (e.code !== 'declined') throw E('ดาวน์โหลดไม่สำเร็จ ลองเปิดในเว็บเบราว์เซอร์บนคอมพิวเตอร์'); } };
+  const pages = () => { const P = labelPages(); if (!P.length) throw E('ใส่จำนวนป้ายอย่างน้อย 1 ป้าย'); return P; };
+  const draw = () => {
+    const L = list(), s = JSON.stringify(L.map(i => [i.code, i.name, i.color])); if (s === sig) return; sig = s;
+    if (!L.length) { view.replaceChildren(el('h1', {}, 'พิมพ์ป้าย QR'), el('p', {}, 'เพิ่มรุ่นหมึกก่อน แล้วระบบจะสร้าง QR ให้เอง'), el('a', { className: 'btn', href: '#items' }, 'เพิ่มรุ่นหมึก')); return; }
+    rows.replaceChildren(...L.map(i => { const n = el('input', { id: 'q-' + i.code, type: 'number', min: 0, max: 50, value: labCount(i.code), ariaLabel: 'จำนวนป้ายของ ' + i.name }); n.oninput = () => { lab.n[i.code] = Math.max(0, Math.min(50, Math.floor(+n.value) || 0)); paint(); }; n.onchange = () => n.value = labCount(i.code); return el('div', { className: 'it lb' }, chip(i), el('span', {}, i.name, el('small', {}, 'รหัส ' + i.code)), n, el('span', {}, 'ป้าย')); }));
+    if (!rows.isConnected) view.replaceChildren(el('h1', {}, 'พิมพ์ป้าย QR'), el('p', {}, 'ระบบสร้าง QR ให้ทุกรุ่นเอง เลือกจำนวนและขนาด แล้วบันทึกเป็น PDF เปิดไฟล์แล้วกด Ctrl+P โดยตั้งขนาดเป็น 100% หรือ Actual size'),
+      el('div', { className: 'two' }, el('section', {}, seg, el('h2', {}, 'จำนวนป้าย'), rows, el('div', { className: 'btns' }, btn('ทุกรุ่น รุ่นละ 1', () => setAll(1), 'alt'), btn('ล้างทั้งหมด', () => setAll(0), 'alt')), sum, el('div', { className: 'btns' }, btn('บันทึก PDF เพื่อพิมพ์', async () => { if (await save('ink-labels.pdf', await toPdf(pages()))) say('บันทึกแล้ว เปิดไฟล์ ink-labels.pdf แล้วกด Ctrl+P เพื่อพิมพ์'); }), btn('บันทึกแผ่นแรกเป็นรูป', async () => save('ink-labels.png', await new Promise(r => pages()[0].toBlob(r))), 'alt')), el('p', { className: 'sub' }, 'มือถือที่สแกนต้องต่อ Wi-Fi วงเดียวกับคอม QR เปิดที่ ' + Local.info.base + ' ถ้าที่อยู่นี้เปลี่ยน ต้องพิมพ์ป้ายใหม่ จึงควรให้ฝ่าย IT ตั้ง IP ของคอมให้คงที่ก่อนพิมพ์')), el('section', {}, el('h2', {}, 'ตัวอย่างก่อนพิมพ์'), prev)));
+    paint();
+  };
+  view.replaceChildren(); draw(); document.fonts.load('600 44px Kanit', 'หมึก').then(() => rows.isConnected && paint(), () => { }); return draw;
+};
+V.items = () => {
+  const L = el('div'), F = el('div');
+  const form = i => {
+    const inp = (id, t, o) => { const e = el('input', { id, value: draft[id] ?? (i ? i[id.slice(2)] ?? '' : ''), ...o }); if (draft[id] != null) e.value = draft[id]; return [el('label', { htmlFor: id }, t), e]; };
+    const [cl, c] = inp('e-code', 'รหัสสั้น ใช้ใน QR', { required: true, maxLength: 20, pattern: '[A-Za-z0-9\\-]+', placeholder: 'เช่น TN-2480', readOnly: !!i }), [nl, n] = inp('e-name', 'ชื่อรุ่น', { required: true, maxLength: 60 }), [ml, m] = inp('e-min', 'เตือนให้สั่งซื้อเมื่อเหลือกี่กล่อง', { type: 'number', min: 0, max: 999, value: i ? i.min : 1, required: true }), [kl, k] = inp('e-cap', 'วางเรียงซ้ายไปขวาได้กี่ชิ้น (ใส่คร่าว ๆ ได้)', { type: 'number', min: 1, max: 30, value: i ? i.cap : 3, required: true }), [wl, w] = inp('e-look', 'หนึ่งชิ้นหน้าตาอย่างไร (ไม่บังคับ ช่วยให้ Claude นับถูก)', { maxLength: 200, placeholder: 'เช่น ถุงใสสองปลาย ตรงกลางถุงดำ รวมเป็น 1 ชิ้น' }), [ol, o] = inp('e-color', 'สีประจำรุ่น', { type: 'color', value: i ? i.color : '#0089bd' });
+    draft = {}; const ok = el('button', { textContent: 'บันทึก' }), f = el('form', { className: 'form' }, el('h2', {}, i ? 'แก้ไข ' + i.name : 'เพิ่มรุ่นหมึก'), cl, c, nl, n, ml, m, kl, k, wl, w, ol, o, el('div', { className: 'btns' }, ok, i ? btn('ยกเลิก', () => form(), 'alt') : null));
+    f.onsubmit = guard(ok, async () => { const code = c.value.trim(), v = { name: n.value.trim(), min: +m.value, cap: +k.value, look: w.value.trim(), color: o.value }; if (!v.name) throw E('กรุณาใส่ชื่อรุ่น'); if (i) await db.doc('items/' + code).update(v); else { const r = db.doc('items/' + code), s = await r.get(); if (s.exists || items[code]) throw E('มีรหัสนี้แล้ว ใช้รหัสอื่น'); await r.set({ code, qty: 0, log: [], ...v }); } say(`บันทึก ${v.name} แล้ว` + (i ? '' : ' ต่อไปกดชื่อรุ่นในหน้าคงเหลือเพื่อรับเข้า')); form(); });
+    F.replaceChildren(f); if (i) c.scrollIntoView({ block: 'center' });
+  };
+  const sure = (b, t, f) => { const x = btn(b, async () => { x.hidden = true; const y = btn(t, f), z = btn('ไม่ลบ', () => { y.remove(); z.remove(); x.hidden = false; }, 'alt'); x.after(y, z); }, 'alt'); return x; };
+  const draw = () => L.replaceChildren(...list().map(i => el('div', { className: 'it' }, chip(i), el('span', {}, i.name, el('small', {}, `รหัส ${i.code} ขั้นต่ำ ${i.min} เรียงได้ ${i.cap}`)), btn('แก้ไข', () => form(i), 'alt'), !admin() ? '' : sure('ลบ', 'ยืนยันลบพร้อมประวัติ', async () => { await db.doc('items/' + i.code).delete(); await db.doc('examples/' + i.code).delete(); say('ลบแล้ว'); }))));
+  view.replaceChildren(el('h1', {}, 'รุ่นหมึก'), L, F, ...(!admin() ? [] : [el('h2', {}, 'ลบข้อมูลทั้งหมด'), el('p', {}, 'ลบรุ่นหมึก ประวัติ และการตั้งค่ากล้องทั้งหมด รวมข้อมูลตัวอย่าง'), sure('ลบข้อมูลทั้งหมด', 'ยืนยันลบทั้งหมด', async () => { for (const c of ['items', 'archive', 'examples', 'events', 'shelf']) for (const d of (await db.collection(c).get()).docs) { await db.doc(c + '/' + d.id).delete(); if (c === 'events') await db.doc('eventpics/' + d.id).delete(); } say('ลบข้อมูลทั้งหมดแล้ว'); })])); draw(); form(); return draw;
+};
+async function sample() {
+  if (list().length) throw E('มีข้อมูลอยู่แล้ว');
+  for (const [code, name, color, qty] of SAMPLE) await db.doc('items/' + code).set({ code, name, color, qty, min: 1, cap: 3, log: [], rect: SR[code] });
+  await db.doc('shelf/config').set({ sim: true, h: 360, quad: [[0, 0], [1, 0], [1, 1], [0, 1]], ref: sim({}).toDataURL('image/jpeg', .85) }); say('ใส่ข้อมูลตัวอย่างแล้ว ลองเบิก หรือไปหน้ากล้องเพื่อลองตรวจภาพ');
+}
+function sim(n) {
+  const c = Vision.mk(960, 720), x = c.getContext('2d'); x.fillStyle = '#76421f'; x.fillRect(0, 0, 960, 720); x.fillStyle = '#84502b'; for (let y = 5; y < 720; y += 12) x.fillRect(0, y, 960, 4);
+  for (const [k, , col] of SAMPLE) { const [a, b, w, h] = SR[k], X = a * 960, Y = b * 720, W = w * 960, H = h * 720; x.fillStyle = '#dcccba'; x.fillRect(X, Y, W, H); x.fillStyle = '#fff'; x.fillRect(X, Y + H + 8, 80, 34); x.fillStyle = '#17181c'; x.font = '700 28px sans-serif'; x.fillText(k, X + 30, Y + H + 35); for (let i = 0; i < Math.min(3, n[k] || 0); i++) { const bx = X + 4 + i * W / 3, bw = W / 3 - 8; x.fillStyle = '#f7f3ea'; x.fillRect(bx, Y + 55, bw, H - 55); x.fillStyle = col; x.fillRect(bx, Y + 120, bw, H - 120); x.fillStyle = k === 'C' ? '#17181c' : '#fff'; x.font = '700 60px sans-serif'; x.fillText(k, bx + bw / 2 - 20, Y + H - 28); } }
+  return c;
+}
+
+/* ---------- กล้อง ---------- */
+const cam = { stream: null, video: null, src: null, live: false, timer: 0, tick: 0, auto: false, quad: null, counts: null };
+function stopCam() { clearTimeout(cam.timer); clearInterval(cam.tick); clearInterval(cam.look); if (cam.stream) cam.stream.getTracks().forEach(t => t.stop()); cam.gone = true; Object.assign(cam, { stream: null, live: false, kind: '', auto: false, base: null, pend: null, best: null, still: null }); if (cam.lock) { cam.lock.release().catch(() => { }); cam.lock = null; } }
+const loadImg = u => new Promise((r, j) => { const i = new Image; i.onload = () => r(i); i.onerror = () => j(E('เปิดรูปนี้ไม่ได้ ใช้ไฟล์ JPG หรือ PNG')); i.src = u; });
+const copy = s => { const c = Vision.mk(s.width, s.height); c.getContext('2d').drawImage(s, 0, 0); return c; };
+let checking = false;
+async function check(manual, ai, strict) { // คืน true เมื่อควรตรวจซ้ำเร็ว
+  if (checking) return; checking = true;
+  try {
+    const use = list().filter(i => i.rect); if (!conf || !conf.ref) throw E('ยังไม่มีภาพชั้นเปล่า'); if (!use.length) throw E('ยังไม่ได้ตีกรอบช่อง');
+    const quad = conf.sim ? conf.quad : cam.quad || conf.quad; let shot = conf.sim ? sim(cam.counts || {}) : cam.src && copy(cam.src); if (!shot) throw E('เปิดกล้องหรือเลือกรูปก่อน');
+    let ok = true; if (cam.live) { if (cam.fresh) await cam.fresh(); cam.draw(); shot = copy(cam.src); await sleep(1200); if (cam.fresh) await cam.fresh(); cam.draw(); const b = copy(cam.src); ok = !Vision.moved(shot, b); shot = b; }
+    const ri = await loadImg(conf.ref), ref = Vision.mk(Vision.VW, conf.h); ref.getContext('2d').drawImage(ri, 0, 0, Vision.VW, conf.h);
+    if (manual) { say('กำลังหาตำแหน่งชั้น รอสักครู่'); await sleep(60); }
+    const L = conf.sim ? { img: Vision.rectify(shot, quad, conf.h) } : ok && Vision.locate(shot, ref, quad), again = t => { if (manual || strict) throw E(t); if (cam.note) cam.note.textContent = t + ' จะลองใหม่ใน 1 นาที'; return true; };
+    if (!L) return again(ok ? 'หาชั้นในภาพไม่เจอ ถ่ายให้เห็นชั้นเต็มเหมือนรูปตั้งต้น ไม่มีคนบัง และแสงพอ ถ้าจัดชั้นใหม่ให้ถ่ายรูปตั้งต้นใหม่' : 'ภาพยังเคลื่อนไหวอยู่');
+    const now = L.img, r = Vision.analyse(now, ref, use.map(i => i.rect)); if (!ai && !conf.full && !r.ok) return again('ภาพต่างจากรูปตั้งต้นมากเกินไป อาจมีคนบังหรือแสงไม่พอ');
+    const seen = {}, miss = {}, vis = use.filter((_, k) => r.seen[k] >= .9), hid = use.filter(i => !vis.includes(i)).map(i => i.name); let bad = 0, wait = 0;
+    if (!vis.length) return again('ช่องที่ตีกรอบไว้ไม่อยู่ในภาพครบ ถอยกล้องให้เห็นทั้งชั้น');
+    if (cam.auto && !manual) return await watch(now, r, use, vis, hid, again);
+    const C = ai ? await aiCount(shot, L, vis, conf.h / Vision.VW) : null;
+    for (const [j, u] of vis.entries()) {
+      const i = items[u.code]; if (!i) continue; const k = use.indexOf(u), f = +r.fill[k].toFixed(3), a = +r.area[k].toFixed(4); let o;
+      if (C) { o = { ...C[j], f, a, by: 'ai' }; o.s = !o.n ? 'empty' : 'has'; if (!conf.full && r.ok && o.sure && o.n && a > .01) await db.doc('items/' + i.code).update({ area: +(a / o.n).toFixed(5) }); }
+      else { const [n, s] = Vision.estimate(f, i.cap, a, i.area); o = { n, s, f, a, by: i.area ? 'area' : 'rough' }; }
+      seen[i.code] = o; if (differs(o.n, i.qty, o.by)) { const p = last && last.miss && last.miss[i.code], streak = cam.auto ? (p && !(i.counted > last.at) ? p.streak : 0) + 1 : 2; miss[i.code] = { qty: i.qty, n: o.n, streak }; streak >= 2 ? bad++ : wait++; }
+    }
+    const msg = (bad ? `พบยอดไม่ตรง ${bad} รุ่น` : wait ? `สงสัยว่ายอดไม่ตรง ${wait} รุ่น กำลังตรวจซ้ำ` : 'ภาพตรงกับยอดในระบบ') + (hid.length ? ` (ไม่ได้ตรวจ ${hid.join(', ')} เพราะอยู่นอกภาพ)` : '');
+    if (!C) cam.crops = null; const now_ = cam.shotAt = Date.now(); await db.doc('shelf/last').set({ at: now_, msg, seen, miss, v: 3, rects: Object.fromEntries(use.map(i => [i.code, i.rect])), img: now.toDataURL('image/jpeg', .8) }); if (manual) say(msg); return wait > 0;
+  } finally { checking = false; }
+}
+const baseSig = () => conf.h + ':' + conf.ref.length + ':' + conf.ref.slice(-48), jpg = (c, q = .7) => c.toDataURL('image/jpeg', q);
+/* เฝ้าดู: เทียบแต่ละช่องกับภาพนิ่งครั้งก่อน ต้องเห็นการเปลี่ยนแปลง 2 รอบติดกันจึงบันทึกเป็นเหตุการณ์ */
+async function watch(now, r, use, vis, hid, again) {
+  const t = Date.now(), sig = baseSig(); let B = cam.base;
+  if (!B || B.sig !== sig) { B = null; if (base0 && base0.sig === sig) try { const i = await loadImg(base0.img), c = Vision.mk(now.width, now.height); c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); B = { sig, at: base0.at, img: c }; } catch { } }
+  const settle = async save => { cam.base = { sig, at: t, img: now }; cam.pend = null; cam.best = null; cam.still = null; if (save) await db.doc('shelf/base').set({ sig, at: t, img: jpg(now, .85) }); };
+  let ch = [];
+  if (B) {
+    const d = Vision.analyse(now, B.img, use.map(i => i.rect)); if (!d.ok) return again('ภาพเปลี่ยนไปทั้งชั้น อาจมีคนบังหรือแสงเปลี่ยน');
+    const hit = vis.filter(i => d.area[use.indexOf(i)] > Math.max(.012, .4 * ((items[i.code] || i).area || .03))), p = cam.pend; if (hit.length && !p) { cam.pend = hit.map(i => i.code); if (cam.note) cam.note.textContent = `เห็นการเปลี่ยนแปลงที่ ${hit.map(i => i.name).join(', ')} กำลังตรวจซ้ำ`; return true; }
+    ch = hit.filter(i => p.includes(i.code)); if (hit.length && !ch.length) { cam.pend = hit.map(i => i.code); return true; }
+    if (ch.length) {
+      let was = null; if (!conf.full) { const ri = await loadImg(conf.ref), ref = Vision.mk(now.width, now.height); ref.getContext('2d').drawImage(ri, 0, 0, ref.width, ref.height); was = Vision.analyse(B.img, ref, use.map(i => i.rect)); }
+      const id = t.toString(36) + uid().slice(-4), list_ = ch.map(i => { const k = use.indexOf(i), x = was ? r.area[k] - was.area[k] : 0, m = d.area[k] * .3; return { code: i.code, dir: x < -m ? -1 : x > m ? 1 : 0 }; });
+      await db.doc('eventpics/' + id).set({ before: jpg(B.img), after: jpg(now), ...(cam.who && cam.best ? { who: cam.best.img } : {}) }); await db.doc('events/' + id).set({ at: t, from: B.at, ch: list_ });
+      for (const e of [...events].sort((a, b) => b.at - a.at).slice(59)) { await db.doc('eventpics/' + e.id).delete(); await db.doc('events/' + e.id).delete(); }
+    }
+  }
+  await settle(!B || ch.length > 0);
+  const old = last && last.v === 3 ? last.seen : {}, seen = {}, miss = {};
+  for (const u of use) { const i = items[u.code], k = use.indexOf(u); if (!i) continue; let o = (B || last && t - last.at < 6e5) && !ch.includes(u) ? old[i.code] : null; if (!o && vis.includes(u) && !conf.full && i.area) { const f = +r.fill[k].toFixed(3), a = +r.area[k].toFixed(4), [n, s] = Vision.estimate(f, i.cap, a, i.area); o = { n, s, f, a, by: 'area' }; } if (!o) continue; seen[i.code] = o; if (o.by !== 'rough' && differs(o.n, i.qty, o.by)) miss[i.code] = { qty: i.qty, n: o.n, streak: 2 }; }
+  const bad = Object.keys(miss).length, msg = (ch.length ? `ของเปลี่ยนที่ ${ch.map(i => i.name).join(', ')}` : bad ? `พบยอดไม่ตรง ${bad} รุ่น` : 'กล้องเฝ้าอยู่ ไม่มีการเปลี่ยนแปลง') + (hid.length ? ` (ไม่เห็นช่อง ${hid.join(', ')})` : '');
+  cam.crops = null; await db.doc('shelf/last').set({ at: t, msg, seen, miss, v: 3, auto: cam.every, rects: Object.fromEntries(use.map(i => [i.code, i.rect])), img: jpg(now, .8) }); if (cam.note) cam.note.textContent = `กล้องเฝ้าอยู่ ตรวจล่าสุด ${when(t)} `; return false;
+}
+// เก็บภาพช่วงที่มีคนอยู่หน้าชั้น เฉพาะเมื่อเปิดตัวเลือกไว้
+function peek() {
+  if (!cam.auto || !cam.who || !cam.src) return; const c = Vision.mk(80, 60), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(cam.src, 0, 0, 80, 60); const d = x.getImageData(0, 0, 80, 60).data; if (!cam.still) { cam.still = d; return; }
+  let n = 0; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - cam.still[i]) + Math.abs(d[i + 1] - cam.still[i + 1]) + Math.abs(d[i + 2] - cam.still[i + 2]) > 75) n++; n /= 4800;
+  if (n > .1 && (!cam.best || n > cam.best.n)) { const w = 640, o = Vision.mk(w, Math.round(w * cam.src.height / cam.src.width)); o.getContext('2d').drawImage(cam.src, 0, 0, o.width, o.height); cam.best = { n, img: jpg(o) }; }
+}
+/* หน้าต่างซ่อนของโปรแกรม: เปิดกล้องและตรวจตามรอบเอง ต่อใหม่เองเมื่อกล้องหลุด */
+async function watcher() {
+  const tell = async note => { if (wat && wat.note !== note) await db.doc('shelf/watch').update({ note }).catch(() => { }); };
+  for (; ;) {
+    let ms = 60000; try {
+      if (!conf || !conf.ref || conf.sim || !list().some(i => i.rect)) throw E('ยังไม่ได้ตั้งรูปตั้งต้นหรือตีกรอบช่อง'); if (!cam.live) await cam.open(wat.src); if (!cam.live) throw E('เปิดกล้องไม่ได้');
+      cam.auto = true; cam.every = wat.every; cam.who = !!wat.who; cam.note.textContent = ''; const soon = await check(false); await tell(soon ? cam.note.textContent : ''); if (!soon) ms = wat.every * 60000;
+    } catch (e) { stopCam(); await tell(why(e)); } await sleep(ms);
+  }
+}
+
+V.shelf = () => {
+  const res = el('section'), src = el('section'), slots = el('section'); let sig;
+  const teach = async (i, n) => { // ผู้ใช้นับเอง: ใช้เลขนั้นเป็นผลตรวจ และจำพื้นที่ต่อชิ้นไว้ตรวจแบบเร็ว
+    if (!Number.isInteger(n) || n < 0 || n > 200) throw E('ใส่จำนวนที่เห็นในรูป 0 ถึง 200'); const o = last.seen[i.code]; if (n && o.a > .01 && !conf.full) await db.doc('items/' + i.code).update({ area: +(o.a / n).toFixed(5) });
+    const miss = { ...last.miss }; delete miss[i.code]; if (n !== i.qty) miss[i.code] = { qty: i.qty, n, streak: 2 }; const bad = Object.keys(miss).length;
+    await db.doc('shelf/last').update({ miss, seen: { ...last.seen, [i.code]: { n, s: n ? 'has' : 'empty', f: o.f, a: o.a, by: 'user' } }, msg: bad ? `พบยอดไม่ตรง ${bad} รุ่น` : 'ภาพตรงกับยอดในระบบ' }); const ok = await learn(i.code, n); say(ok ? `จำแล้วว่า ${i.name} ในรูปนี้คือ ${n} ชิ้น ครั้งต่อไป Claude จะนับตามนี้` : 'แก้จำนวนแล้ว');
+  };
+  const BY = { ai: 'Claude นับ', user: 'คุณนับเอง', area: 'วัดจากพื้นที่', rough: 'ประมาณคร่าว ๆ' };
+  const drawRes = () => {
+    if (!last) return res.replaceChildren(el('h2', {}, 'ผลตรวจล่าสุด'), el('p', {}, 'ยังไม่เคยตรวจ'));
+    const img = el('img', { src: /^data:image\/jpeg;base64,/.test(last.img) ? last.img : '', alt: 'ภาพชั้นพร้อมจำนวนที่กล้องเห็นแต่ละช่อง' }), box = el('div', { className: 'shot' }, img), v3 = last.v === 3, L = v3 ? list().filter(i => last.seen[i.code]) : [];
+    for (const i of L) { const r = last.rects[i.code], o = last.seen[i.code], m = last.miss[i.code] && !(i.counted > last.at); if (!r) continue; box.append(el('div', { className: 'fr' + (m ? ' bad' : ''), style: `left:${r[0] * 100}%;top:${r[1] * 100}%;width:${r[2] * 100}%;height:${r[3] * 100}%` }, el('span', {}, `${i.name}: ${o.n}`))); for (let k = 0; o.pts && k < o.pts.length; k += 2) box.append(el('i', { className: 'dot', style: `left:${o.pts[k] * 100}%;top:${o.pts[k + 1] * 100}%` })); }
+    res.replaceChildren(el('h2', {}, 'ผลตรวจล่าสุด'), el('p', { className: 'sub' }, `${when(last.at)}: ${last.msg}`), box, ...(v3 && !L.length ? [el('p', {}, 'ยังไม่มีจำนวน เปิดกล้องแล้วกดตรวจหนึ่งครั้งเพื่อเริ่ม')] : v3 ? [el('p', { className: 'sub' }, L.some(i => last.seen[i.code].pts) ? 'จุดเหลืองหนึ่งจุดคือหนึ่งชิ้นที่ Claude นับ ชิ้นไหนไม่มีจุดหรือมีสองจุดคือนับผิด ให้กด “ยืนยันหรือแก้เลข”' : 'ถ้าเลขไม่ตรงกับในรูปให้กด “ยืนยันหรือแก้เลข” ครั้งเดียว ระบบจะจำขนาดต่อชิ้นไว้'), el('h3', {}, 'จำนวนที่กล้องเห็น'), ...L.map(i => {
+      const o = last.seen[i.code], v = el('input', { type: 'number', min: 0, max: 200, value: o.n, ariaLabel: 'จำนวนที่เห็นจริงในรูปของ ' + i.name }), t = el('div', { className: 'btns', hidden: true }, el('span', {}, 'ในรูปมีจริง'), v, el('span', {}, 'ชิ้น'), btn('บันทึกเลขนี้', () => teach(i, v.value === '' ? NaN : +v.value))), m = last.miss[i.code] && !(i.counted > last.at);
+      return el('div', { className: 'it lb' }, chip(i), el('span', {}, `${i.name} เห็น ${o.n} ชิ้น`, el('small', {}, `ยอดในระบบ ${i.qty} (${BY[o.by]}${o.sure === false ? ' ไม่ค่อยชัด ช่วยดูในรูป' : ''})`)), m ? recount(i) : null, conf && conf.sim ? null : btn('ยืนยันหรือแก้เลข', () => { t.hidden = !t.hidden; }, 'alt'), t);
+    })] : [el('p', {}, 'ผลนี้มาจากรุ่นก่อน กดตรวจอีกครั้งเพื่อดูจำนวน')]));
+  };
+  const evs = el('section'); let evSig;
+  const drawEvs = () => {
+    const E_ = [...events].sort((a, b) => b.at - a.at).slice(0, 30), g = JSON.stringify(E_.map(e => [e.id, e.ack, e.ch.map(c => logged(e, c)), Date.now() > e.at + GRACE])); if (g === evSig) return; evSig = g; evs.hidden = !E_.length;
+    evs.replaceChildren(el('h2', {}, 'เหตุการณ์ที่ชั้น'), ...E_.map(e => {
+      const pic = el('div', { className: 'pics', hidden: true }), late = Date.now() > e.at + GRACE, o = open_(e);
+      const see = btn('ดูภาพ', async () => { if (!pic.childNodes.length) { const s = await db.doc('eventpics/' + e.id).get(); if (!s.exists) throw E('ภาพนี้ถูกลบไปแล้ว'); const d = s.data(); for (const [k, t] of [['before', 'ก่อน'], ['after', 'หลัง'], ['who', 'ระหว่างนั้น']]) if (/^data:image\/jpeg;base64,/.test(d[k])) pic.append(el('figure', {}, el('img', { src: d[k], alt: 'ภาพชั้น ' + t }), el('figcaption', {}, t))); } pic.hidden = !pic.hidden; see.textContent = pic.hidden ? 'ดูภาพ' : 'ซ่อนภาพ'; }, 'alt');
+      return el('div', { className: 'it ev' }, el('span', { className: 'chip', style: `background:${o.length ? late ? '#cf0a68' : '#ffd21f' : '#0089bd'}` }), el('span', {}, e.ch.map(c => `${nameOf(c.code)} ${DIR[c.dir]}`).join(', '), el('small', {}, `ระหว่าง ${when(e.from)} ถึง ${when(e.at)} ` + (e.ack ? 'รับทราบแล้ว' : !o.length ? 'มีรายการในระบบแล้ว' : late ? 'ไม่พบรายการในระบบ' : 'รอคนกดเบิกหรือรับเข้า'))), see, ...(o.length ? [el('a', { href: '#ink-' + o[0].code }, 'ลงรายการ'), btn('รับทราบ', () => db.doc('events/' + e.id).update({ ack: true }), 'alt')] : []), pic);
+    }));
+  };
+  const drawSim = () => {
+    if (!cam.counts) cam.counts = Object.fromEntries(list().map(i => [i.code, i.qty])); const cv = sim(cam.counts);
+    src.replaceChildren(el('h2', {}, 'ลองกับชั้นตัวอย่าง'), el('p', {}, 'หยิบของออกโดยไม่กดเบิก แล้วกดตรวจภาพ ระบบจะเห็นว่ายอดไม่ตรง'), el('div', { className: 'btns' }, ...SAMPLE.map(([k]) => btn(`หยิบ ${k}`, () => { cam.counts[k] = Math.max(0, (cam.counts[k] || 0) - 1); drawSim(); }, 'alt')), btn('จัดให้ตรงยอด', () => { cam.counts = null; drawSim(); }, 'alt')), el('div', { className: 'stage' }, cv), el('div', { className: 'btns' }, btn('ตรวจภาพนี้', () => check(true))),
+      el('h2', {}, 'พร้อมใช้กับชั้นจริงแล้ว'), el('p', {}, 'เริ่มใหม่ด้วยกล้องหรือรูปถ่ายของคุณ กรอบช่องของชั้นตัวอย่างจะถูกล้าง'), btn('ตั้งค่าชั้นจริง', async () => { for (const i of list()) if (i.rect) await db.doc('items/' + i.code).update({ rect: null, area: null }); await db.doc('shelf/last').delete(); await db.doc('shelf/config').set({ sim: false }); }));
+  };
+  const drawReal = () => {
+    const cv = el('canvas', { width: 1280, height: 720 }), NS = 'http://www.w3.org/2000/svg', sv = document.createElementNS(NS, 'svg'), stage = el('div', { className: 'stage', hidden: true }, cv, sv); sv.setAttribute('viewBox', '0 0 100 100'); sv.setAttribute('preserveAspectRatio', 'none');
+    cam.quad = cam.quad || (conf && conf.quad) || [[.1, .1], [.9, .1], [.9, .9], [.1, .9]]; cam.src = cv; const hint = cam.hint = el('p'), note = cam.note = el('p', { className: 'sub' }); let g = -1, setup = !(conf && conf.ref);
+    const quad = () => { sv.style.display = setup ? '' : 'none'; if (!setup) return; const q = cam.quad, pts = q.map(p => p.map(v => v * 100)), k = stage.clientWidth / Math.max(1, stage.clientHeight); sv.innerHTML = `<polygon points="${pts.map(p => p.join()).join(' ')}" fill="none" stroke="#ff2d8f" stroke-width="3" vector-effect="non-scaling-stroke"/>` + pts.map(p => `<ellipse cx="${p[0]}" cy="${p[1]}" rx="2.2" ry="${2.2 * k}" fill="#ffd21f" stroke="#17181c" stroke-width="2" vector-effect="non-scaling-stroke"/>`).join(''); };
+    const at = e => { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height].map(v => Math.max(0, Math.min(1, v))); };
+    stage.onpointerdown = e => { if (!setup) return; const p = at(e), r = stage.getBoundingClientRect(), d = cam.quad.map(q => Math.hypot((q[0] - p[0]) * r.width, (q[1] - p[1]) * r.height)); g = d.indexOf(Math.min(...d)); if (d[g] > 60) g = -1; else stage.setPointerCapture(e.pointerId); };
+    stage.onpointermove = e => { if (g < 0) return; const q = cam.quad.slice(); q[g] = at(e); if (Vision.convex(q)) { cam.quad = q; quad(); } }; stage.onpointerup = stage.onpointercancel = () => g = -1;
+    const act = el('div', { hidden: true }), every = el('select', { id: 'every' }, ...[1, 5, 10, 30].map(v => el('option', { value: v, selected: v === 5 }, `ทุก ${v} นาที`)));
+    const autoB = btn('', async () => {
+      if (wat && wat.on) { await db.doc('shelf/watch').update({ on: false, note: '' }); return; }
+      if (!cam.live) throw E('เปิดกล้องก่อน'); if (!list().some(i => i.rect) || !conf || !conf.ref) throw E('ตั้งรูปตั้งต้นและตีกรอบช่องก่อน');
+      await db.doc('shelf/watch').set({ on: true, since: Date.now(), every: +every.value, who: who.checked, src: cam.kind, note: '' }); say('เริ่มเฝ้าชั้นแล้ว ปิดหน้าต่างนี้ได้ โปรแกรมยังทำงานอยู่ที่มุมขวาล่างของจอ');
+    });
+    const who = el('input', { type: 'checkbox', id: 'who', checked: !!(wat && wat.who) }), change = async v => { if (wat && wat.on) { await db.doc('shelf/watch').update(v); say('บันทึกแล้ว'); } }; if (wat) every.value = wat.every; every.onchange = guard(every, () => change({ every: +every.value })); who.onchange = guard(who, () => change({ who: who.checked }));
+    const wst = el('p', { className: 'sub' }); cam.paint = () => { const on = !!(wat && wat.on); autoB.textContent = on ? 'หยุดเฝ้า' : 'เริ่มเฝ้าชั้น'; wst.textContent = !on ? 'ตอนนี้ไม่ได้เฝ้าอยู่' : wat.note ? wat.note + ' โปรแกรมจะลองใหม่เอง' : last && last.auto && last.at > wat.since ? `กำลังเฝ้าอยู่ ตรวจล่าสุด ${when(last.at)}` : 'กำลังเริ่มเฝ้า รอผลรอบแรกสักครู่'; liveBox.hidden = !admin() || !(cam.live || on); };
+    const pick = el('select', { id: 'pick' }), pickBox = el('div', { hidden: true }, el('label', { htmlFor: 'pick' }, 'เลือกกล้องของคอม'), pick); pick.onchange = guard(pick, async () => { ls('cam', pick.selectedOptions[0].textContent); await openCam(pick.value); });
+    const liveBox = el('div', { hidden: true }, el('h3', {}, 'เฝ้าชั้นอัตโนมัติ'), el('p', {}, 'เมื่อของในช่องเปลี่ยนโดยไม่มีคนกดเบิกหรือรับเข้าภายใน 15 นาที จะเตือนในหน้าคงเหลือและส่งเข้า LINE ถ้าตั้งไว้'), el('div', { className: 'btns' }, autoB, every), wst, el('label', { className: 'ck', htmlFor: 'who' }, who, ' เก็บภาพคนที่อยู่หน้าชั้นไว้กับเหตุการณ์ด้วย (อาจเห็นหน้าคน ควรแจ้งคนในแผนกก่อน)'));
+    const ready = () => { stage.hidden = act.hidden = false; cam.paint(); mode(); };
+    const isFull = el('input', { type: 'checkbox', id: 'full' }), fullBox = el('label', { className: 'ck', htmlFor: 'full' }, isFull, ' ในรูปนี้มีหมึกวางอยู่ ไม่ใช่ชั้นเปล่า (ตรวจแบบเร็วจะนับไม่ได้ ต้องใช้ Claude นับ แต่กล้องยังเฝ้าการเปลี่ยนแปลงได้)'), saveRef = btn('ใช้เป็นรูปตั้งต้น', async () => { const h = Math.round(Vision.VW * Vision.aspect(cam.quad, cv.width, cv.height)), r = Vision.rectify(cv, cam.quad, h), re = conf && conf.ref; await db.doc('shelf/config').set({ sim: false, full: isFull.checked, h, quad: cam.quad, ref: r.toDataURL('image/jpeg', .85) }); setup = false; mode(); say(re ? 'เปลี่ยนรูปตั้งต้นแล้ว ตรวจกรอบช่องด้านล่างอีกครั้ง' : 'บันทึกรูปตั้งต้นแล้ว ต่อไปตีกรอบช่องด้านล่าง'); });
+    const tip = el('p'), chk = btn('นับด้วย Claude', () => check(true, true)), fast = btn('ตรวจแบบเร็ว', () => check(true), 'alt'), redo = btn('เปลี่ยนรูปตั้งต้น', () => { setup = !setup; mode(); }, 'alt');
+    const mode = () => { const has = conf && conf.ref || !setup; tip.textContent = setup ? 'ลากจุดเหลือง 4 จุดไปที่มุมชั้นวาง แล้วกดใช้เป็นรูปตั้งต้น ถ่ายตอนชั้นว่างจะดีที่สุด' : !Local.info.claude || !admin() ? 'ตรวจแบบเร็วทำงานในเครื่อง ไม่เสียค่าใช้จ่าย แต่จำนวนเป็นค่าประมาณ' : 'นับด้วย Claude แม่นกว่าและนับของซ้อนได้ แต่ส่งรูปช่องไปที่ Claude และคิดเงินตาม API key ของคุณ ตรวจแบบเร็วไม่เสียค่าใช้จ่ายแต่เป็นค่าประมาณ'; saveRef.hidden = fullBox.hidden = !setup; chk.hidden = setup || !Local.info.claude || !admin(); chk.className = ''; fast.className = chk.hidden ? '' : 'alt'; fast.hidden = setup || !!(conf && conf.full); redo.hidden = !has || !admin(); redo.textContent = setup ? 'ยกเลิก' : 'เปลี่ยนรูปตั้งต้น'; cam.paint(); quad(); };
+    act.append(pickBox, tip, fullBox, el('div', { className: 'btns' }, chk, fast, saveRef, redo));
+    const file = el('input', { id: 'photo', type: 'file', accept: 'image/*', hidden: true }); file.onchange = guard(file, async () => { const f = file.files[0]; file.value = ''; if (!f) return; const u = URL.createObjectURL(f); try { const i = await loadImg(u); stopCam(); label(); pickBox.hidden = true; const k = Math.min(1, 2400 / Math.max(i.naturalWidth, i.naturalHeight)); cv.width = i.naturalWidth * k; cv.height = i.naturalHeight * k; cv.getContext('2d').drawImage(i, 0, 0, cv.width, cv.height); ready(); } finally { URL.revokeObjectURL(u); } });
+    const label = () => { openR.textContent = cam.live && cam.kind === 'rtsp' ? 'ปิดกล้อง' : 'เปิดกล้องวงจรปิด'; openB.textContent = cam.live && cam.kind !== 'rtsp' ? 'ปิดกล้อง' : 'ใช้เว็บแคมของคอม'; };
+    const run = (kind, w, h, draw) => { cam.kind = kind; cam.gone = false; cv.width = w; cv.height = h; cam.draw = draw; draw(); cam.tick = setInterval(draw, 250); cam.look = setInterval(peek, 1000); cam.live = true; label(); ready(); };
+    const openRtsp = async () => {
+      const get = async () => { const r = await fetch('/api/cam.jpg'); if (!r.ok) throw E((await r.json().catch(() => ({}))).th || 'เปิดกล้องวงจรปิดไม่ได้'); return createImageBitmap(await r.blob()); };
+      if (!cam.live) say('กำลังต่อกล้องวงจรปิด รอสักครู่'); let im = await get(); if (!cv.isConnected) return; stopCam(); pickBox.hidden = true; $('msg').replaceChildren();
+      const c = cv.getContext('2d'); cam.fresh = async () => { im = await get(); }; run('rtsp', im.width, im.height, () => c.drawImage(im, 0, 0, cv.width, cv.height)); const my = cam.run = {};
+      (async () => { while (cam.run === my && !cam.gone) { await sleep(500); try { const n = await get(); if (cam.run === my) im = n; } catch (e) { if (cam.run === my && !cam.gone && !Local.watch) { stopCam(); label(); cam.paint(); say(why(e), 1); } break; } } })();
+    };
+    const openCam = async (id, name) => {
+      let s; try { s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...(id ? { deviceId: { exact: id } } : {}), width: { ideal: 1920 }, height: { ideal: 1080 } } }); } catch (e) { throw E(e && e.name === 'NotFoundError' ? 'ไม่พบเว็บแคมในเครื่องนี้' : e && e.name === 'NotReadableError' ? 'กล้องนี้ถูกโปรแกรมอื่นใช้อยู่' : 'เปิดเว็บแคมไม่ได้ ตรวจว่า Windows อนุญาตให้แอปใช้กล้อง'); }
+      if (!cv.isConnected) { s.getTracks().forEach(t => t.stop()); return; }
+      stopCam(); cam.fresh = null; cam.run = null; const v = el('video', { muted: true, playsInline: true, srcObject: s }), c = cv.getContext('2d'), t = s.getVideoTracks()[0]; cam.stream = s; cam.video = v; await v.play(); t.onended = () => { stopCam(); label(); cam.paint(); note.textContent = 'กล้องหยุดทำงาน'; };
+      run(t.label, v.videoWidth, v.videoHeight, () => { if (v.readyState > 1) c.drawImage(v, 0, 0, cv.width, cv.height); });
+    };
+    const devs = async () => (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter(d => d.kind === 'videoinput');
+    cam.open = async src => { if (src === 'rtsp') return openRtsp(); await openCam(); const w = (await devs()).find(d => d.label === src); if (!w) { stopCam(); throw E('ไม่พบเว็บแคมที่เลือกไว้'); } if (cam.kind !== src) await openCam(w.deviceId); };
+    const off_ = () => { stopCam(); label(); cam.paint(); };
+    const openR = btn('', async () => { if (cam.live && cam.kind === 'rtsp') return off_(); if (!Local.info.rtsp) { location.hash = 'settings'; say('ใส่ที่อยู่กล้องวงจรปิดก่อน'); return; } await openRtsp(); });
+    const openB = btn('', async () => {
+      if (cam.live && cam.kind !== 'rtsp') return off_(); await openCam(); if (!cam.live) return; const D = await devs();
+      pick.replaceChildren(...D.map((d, k) => el('option', { value: d.deviceId, selected: d.label === cam.kind }, d.label || 'กล้อง ' + (k + 1)))); pickBox.hidden = D.length < 2; const w = D.find(d => d.label && d.label === ls('cam')); if (w && w.label !== cam.kind) { pick.value = w.deviceId; await openCam(w.deviceId); }
+    }, 'alt'); openR.hidden = openB.hidden = !admin(); label();
+    src.replaceChildren(el('h2', {}, 'ภาพจากชั้น'), hint, el('div', { className: 'btns' }, openR, openB, btn('ถ่ายหรือเลือกรูป', () => file.click(), admin() ? 'alt' : ''), file), note, stage, act, liveBox); cam.paint();
+  };
+  const drawSlots = async () => {
+    if (!conf || conf.sim || !conf.ref || !admin()) return slots.replaceChildren();
+    const L = list(); if (!L.length) return slots.replaceChildren(el('h2', {}, 'ตีกรอบช่อง'), el('a', { href: '#items' }, 'เพิ่มรุ่นหมึกก่อน'));
+    const cv = el('canvas', { width: Vision.VW, height: conf.h }), sv = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), st = el('div', { className: 'stage' }, cv, sv), sel = el('select', { id: 'slot' }, ...L.map(i => el('option', { value: i.code }, i.name + (i.rect ? '' : ' (ยังไม่มีกรอบ)')))); sv.setAttribute('viewBox', '0 0 1 1'); sv.setAttribute('preserveAspectRatio', 'none'); const first = L.find(i => !i.rect); if (first) sel.value = first.code;
+    let s, b; const rc = (r, c, f) => `<rect x="${+r[0]}" y="${+r[1]}" width="${+r[2]}" height="${+r[3]}" fill="${f}" stroke="${c}" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
+    const dr = () => sv.innerHTML = list().filter(i => i.rect && !(b && i.code === sel.value)).map(i => rc(i.rect, i.code === sel.value ? '#ff2d8f' : '#0089bd', i.code === sel.value ? '#ff2d8f33' : 'none')).join('') + (b ? rc(b, '#ff2d8f', '#ffd21f66') : '');
+    const at = e => { const r = st.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height].map(v => Math.max(0, Math.min(1, v))); };
+    st.onpointerdown = e => { st.setPointerCapture(e.pointerId); s = at(e); }; st.onpointermove = e => { if (!s) return; const p = at(e); b = [Math.min(s[0], p[0]), Math.min(s[1], p[1]), Math.abs(s[0] - p[0]), Math.abs(s[1] - p[1])]; dr(); }; st.onpointerup = st.onpointercancel = () => s = null; sel.onchange = () => { b = null; dr(); };
+    slots.replaceChildren(el('h2', {}, 'ตีกรอบช่อง'), el('p', {}, 'เลือกรุ่น แล้วลากกรอบรอบพื้นที่วางของในช่องนั้น ไม่รวมขอบชั้นและป้าย'), el('label', { htmlFor: 'slot' }, 'รุ่นหมึก'), sel, st, btn('บันทึกกรอบ', async () => { if (!b || b[2] < .03 || b[3] < .03) throw E('ลากกรอบบนภาพก่อน'); const c = sel.value; await db.doc('items/' + c).update({ rect: b, area: null }); say('บันทึกกรอบแล้ว'); }));
+    dr(); try { cv.getContext('2d').drawImage(await loadImg(conf.ref), 0, 0, cv.width, cv.height); } catch { }
+  };
+  const draw = () => { if (cam.hint) cam.hint.textContent = conf && conf.ref ? 'เปิดกล้องหรือเลือกรูปชั้นตอนนี้ แล้วกดตรวจภาพ' : admin() ? 'ครั้งแรก: เปิดกล้องแล้วใช้ภาพทั้งชั้นเป็นรูปตั้งต้น ถ้าไม่สะดวกยกของออก ใช้ภาพที่มีหมึกอยู่ได้' : 'ยังไม่ได้ตั้งกล้อง ตั้งได้ที่คอมเครื่องที่ติดตั้งโปรแกรม'; const s = JSON.stringify([conf && conf.sim, conf && conf.ref && conf.ref.length, conf && conf.quad]), sl = JSON.stringify(list().map(i => [i.code, i.name, i.rect])); drawRes(); drawEvs(); if (cam.paint) cam.paint(); if (!sig || (conf && conf.sim) !== sig[2]) conf && conf.sim ? drawSim() : drawReal(); if (!sig || sig[0] !== s || sig[1] !== sl) drawSlots(); sig = [s, sl, conf && conf.sim]; };
+  view.replaceChildren(el('h1', {}, 'กล้องตรวจชั้นวาง'), el('p', { className: 'sub' }, 'กล้องใช้ตรวจทานกับยอดในระบบ และไม่แก้ยอดให้เอง ทุกคนที่เปิดหน้านี้ในวงเน็ตเดียวกันจะเห็นภาพผลตรวจล่าสุด'), el('div', { className: 'two' }, src, el('div', {}, res, evs)), slots); draw(); return draw;
+};
+
+/* ---------- ตั้งค่า เฉพาะคอมเครื่องที่ติดตั้ง ---------- */
+V.settings = () => {
+  if (!admin()) { view.replaceChildren(el('h1', {}, 'ตั้งค่า'), el('p', {}, 'ตั้งค่าได้ที่คอมเครื่องที่ติดตั้งโปรแกรมเท่านั้น')); return () => { }; }
+  let S; const save = async (b, t = 'บันทึกแล้ว') => { S = await Local.call('/api/settings', b); await Local.load(); paint(); say(t); };
+  const secret = (id, t, ph) => [el('label', { htmlFor: id }, t), el('input', { id, type: 'password', autocomplete: 'off', placeholder: S.has[id] ? 'บันทึกไว้แล้ว ใส่ใหม่เมื่อต้องการเปลี่ยน' : ph || '' })];
+  const text = (id, t, v, ph) => [el('label', { htmlFor: id }, t), el('input', { id, value: v, placeholder: ph || '', autocomplete: 'off' })];
+  const sec = (id, t, fields, ok, ...more) => { const b = el('button', { textContent: 'บันทึก' }), f = el('form', { className: 'form' }, ...fields, el('div', { className: 'btns' }, b, ...more)); f.onsubmit = guard(b, ok); return el('section', { id: 'sec-' + id }, el('h2', {}, t), f); }, val = i => $(i).value.trim();
+  const steps = (t, ...L) => el('details', {}, el('summary', {}, t), el('ol', {}, ...L.map(x => el('li', {}, x)))), P = t => el('p', {}, t), clear = k => S.has[k] ? btn('ลบค่านี้', () => save({ [k]: '' }, 'ลบแล้ว'), 'alt') : null;
+  const paint = () => {
+    const lt = el('pre', { className: 'lic' }), lic = el('details', {}, el('summary', {}, 'สิทธิ์การใช้งาน'), lt); lic.ontoggle = async () => { if (lic.open && !lt.textContent) lt.textContent = await (await fetch('/license.txt')).text(); };
+    const shot = el('div'), u = S.update, file = el('input', { type: 'file', accept: '.json', hidden: true, id: 'imp' }); let wait = null; const yes = btn('แทนที่ข้อมูลเดิม', async () => { const r = await Local.call('/api/import', wait); say(`นำเข้าแล้ว ${r.n} รุ่น`); location.hash = 'stock'; }); yes.hidden = true;
+    file.onchange = guard(file, async () => { const f = file.files[0]; file.value = ''; if (!f) return; try { wait = JSON.parse(await f.text()); } catch { throw E('ไฟล์นี้ไม่ใช่ไฟล์สำรองของโปรแกรม'); } if (list().length) { yes.hidden = false; say('มีข้อมูลเดิมอยู่ กดแทนที่ข้อมูลเดิมเพื่อยืนยัน'); } else yes.click(); });
+    const auto = el('input', { type: 'checkbox', id: 'autoup', checked: S.autoUpdate }); auto.onchange = guard(auto, () => save({ autoUpdate: auto.checked }));
+    view.replaceChildren(el('h1', {}, 'ตั้งค่า'),
+      sec('cam', 'กล้องวงจรปิด', [...secret('rtsp', 'ที่อยู่ RTSP ของกล้อง', 'rtsp://ผู้ใช้:รหัสผ่าน@192.168.1.20:554/...')], async () => { if (!val('rtsp')) throw E('ใส่ที่อยู่กล้องก่อน'); await save({ rtsp: val('rtsp') }); }, btn('ทดสอบกล้อง', async () => { if (!S.has.rtsp) throw E('บันทึกที่อยู่กล้องก่อน'); say('กำลังต่อกล้อง รอสักครู่'); const r = await fetch('/api/cam.jpg'); if (!r.ok) throw await r.json(); const url = URL.createObjectURL(await r.blob()); shot.replaceChildren(el('img', { src: url, alt: 'ภาพจากกล้องวงจรปิด' })); say('ต่อกล้องได้แล้ว ไปหน้ากล้องเพื่อตั้งรูปตั้งต้นและเริ่มเฝ้าชั้น'); }, 'alt'), clear('rtsp')), shot,
+      sec('line', 'แจ้งเตือนผ่าน LINE', [P('ส่งเมื่อหมึกใกล้หมด ของถูกหยิบโดยไม่กดเบิก ยอดไม่ตรง หรือกล้องหยุดทำงาน'), steps('วิธีขอ Channel access token (ทำครั้งเดียว)', 'สร้าง LINE Official Account ฟรีที่ manager.line.biz', 'ใน OA Manager ไปที่ ตั้งค่า แล้วเลือก Messaging API กดเปิดใช้', 'เข้า developers.line.biz เลือก channel ของ OA นี้ แท็บ Messaging API ล่างสุดกด Issue ที่ Channel access token (long-lived) แล้วคัดลอกมาใส่ด้านล่าง', 'ให้คนที่ต้องรับแจ้งเตือนเพิ่ม OA นี้เป็นเพื่อน'), ...secret('line', 'Channel access token'), ...text('lineTo', 'ส่งถึงเฉพาะ User ID หรือ Group ID (เว้นว่างเพื่อส่งถึงทุกคนที่เป็นเพื่อนกับ OA)', S.lineTo)], async () => save({ ...(val('line') ? { line: val('line') } : {}), lineTo: val('lineTo') }), btn('ส่งข้อความทดสอบ', async () => { await Local.call('/api/line-test', {}); say('ส่งแล้ว ตรวจใน LINE'); }, 'alt'), clear('line')), S.lineLast ? el('p', { className: 'sub' }, `ล่าสุด ${when(S.lineLast.at)}: ${S.lineLast.msg}`) : '',
+      sec('ai', 'นับด้วย Claude (ไม่บังคับ)', [P('ถ้าไม่ใส่ โปรแกรมใช้การตรวจแบบเร็วซึ่งไม่เสียค่าใช้จ่าย API key สร้างที่ platform.claude.com คิดเงินแยกจากแพ็กเกจ Claude ปกติ และรูปช่องจะถูกส่งไปที่ Claude เมื่อกดนับ'), ...secret('claude', 'Claude API key')], async () => { if (!val('claude')) throw E('ใส่ API key ก่อน'); await save({ claude: val('claude') }); }, clear('claude')),
+      sec('base', 'ที่อยู่สำหรับมือถือและ QR', [P('มือถือที่ต่อ Wi-Fi วงเดียวกันเปิดที่อยู่นี้ได้: ' + (S.base || S.autoBase)), ...text('base', 'กำหนดที่อยู่เอง (เว้นว่างให้โปรแกรมหาเอง)', S.base, S.autoBase)], async () => save({ base: val('base') })),
+      el('section', { className: 'form' }, el('h2', {}, 'อัปเดตโปรแกรม'), P(`เวอร์ชัน ${S.version}` + (u ? ` ${u.msg}` : ' ยังไม่ได้เชื่อมกับ GitHub')), el('label', { className: 'ck', htmlFor: 'autoup' }, auto, ' อัปเดตอัตโนมัติ (ปิดไว้ถ้าต้องการกลับไปใช้เวอร์ชันเก่า)'), u ? btn('ตรวจอัปเดตตอนนี้', async () => { S.update = await Local.call('/api/update', {}); paint(); }, 'alt') : ''),
+      el('section', { className: 'form' }, el('h2', {}, 'สำรองข้อมูล'), P(`โปรแกรมสำรองข้อมูลให้เองทุกวันและก่อนอัปเดต เก็บไว้ที่ ${S.dir}`), el('div', { className: 'btns' }, btn('บันทึกไฟล์สำรอง', async () => { const d = await Local.call('/api/export'); await (await claude.use('downloads')).save({ filename: 'stock-backup.json', data: JSON.stringify(d) }); }), btn('นำเข้าไฟล์สำรอง', () => file.click(), 'alt'), file, yes)),
+      lic);
+  };
+  view.replaceChildren(el('h1', {}, 'ตั้งค่า')); Local.call('/api/settings').then(x => { S = x; if (cur === 'settings') paint(); }, e => say(why(e), 1)); return () => { };
+};
+
+let upd = null;
+function show() {
+  if (!items) return; const h = location.hash.slice(1), code = h.startsWith('ink-') ? h.slice(4) : null, v = code ? 'ink' : V[h] && h !== 'ink' ? h : 'stock';
+  if (cur === 'shelf' && v !== 'shelf') stopCam(); if (cur !== v) cam.quad = cam.counts = null; cur = v; document.querySelectorAll('nav a').forEach(a => a.hash === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')); upd = V[v](code); badge(); scrollTo(0, 0);
+}
+const badge = () => { const n = missing().length + alerts().length; $('na').hidden = !n; $('na').textContent = n; };
+const refresh = () => { if (!items) return; if (!cur) show(); else { upd && upd(); badge(); } };
+addEventListener('hashchange', () => { draft = pre || {}; pre = null; show(); }); addEventListener('pagehide', stopCam);
+async function start() {
+  for (; ;) { try { await Local.load(); break; } catch (e) { say(why(e), 1); await sleep(3000); } }
+  db = await claude.use('db'); $('nset').hidden = !admin();
+  const t = setTimeout(() => say('ยังเชื่อมต่อข้อมูลไม่ได้ กำลังลองต่อ', 1), 10000), dead = e => { clearTimeout(t); say(why(e), 1); }; let gotI, gotS;
+  const go = () => { if (!gotI || !gotS) return; const first = !cur; if (first && Local.watch) location.hash = 'shelf'; refresh(); if (first && Local.watch && wat) watcher(); };
+  db.collection('items').onSnapshot(s => { if (!s.metadata.fromCache) clearTimeout(t); else if (s.empty) return; items = Object.fromEntries(s.docs.filter(d => d.data().name).map(d => [d.id, { ...d.data(), code: d.id }])); gotI = 1; go(); }, dead);
+  db.collection('events').onSnapshot(s => { events = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(e => Array.isArray(e.ch)); if (cur) refresh(); }, () => { }); setInterval(() => { if (!cur) return; badge(); if (cur === 'stock' || cur === 'shelf') refresh(); }, 60000);
+  db.collection('shelf').onSnapshot(s => { if (s.metadata.fromCache && s.empty) return; const m = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); conf = m.config || null; last = m.last || null; base0 = m.base || null; wat = m.watch || null; gotS = 1; go(); }, dead);
+}
+start();
+}

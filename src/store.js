@@ -1,0 +1,36 @@
+// ที่เก็บข้อมูล SQLite: หนึ่งเอกสารต่อหนึ่งแถว
+const { DatabaseSync } = require('node:sqlite'), fs = require('fs'), path = require('path'), { EventEmitter } = require('events');
+const PATH = /^(items|archive|examples|events|eventpics|shelf)\/[A-Za-z0-9-]{1,60}$/;
+const fail = (code, th, status = 400) => Object.assign(new Error(code), { code, th, status });
+
+class Store extends EventEmitter {
+  constructor(dir) {
+    super(); this.setMaxListeners(0); this.dir = dir; fs.mkdirSync(path.join(dir, 'backups'), { recursive: true });
+    this.db = new DatabaseSync(path.join(dir, 'stock.db'));
+    this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS docs(path TEXT PRIMARY KEY, data TEXT NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID');
+    const p = s => this.db.prepare(s); this.q = { get: p('SELECT data FROM docs WHERE path=?'), put: p('INSERT INTO docs VALUES(?,?) ON CONFLICT(path) DO UPDATE SET data=excluded.data'), del: p('DELETE FROM docs WHERE path=?'), col: p('SELECT path,data FROM docs WHERE path>=? AND path<? ORDER BY path'), kg: p('SELECT v FROM kv WHERE k=?'), kp: p('INSERT INTO kv VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v') };
+    this.leases = new Map();
+  }
+  check(p) { if (!PATH.test(p)) throw fail('invalid_argument', 'รหัสใช้ได้เฉพาะ A-Z 0-9 และขีด'); return p; }
+  get(p) { const r = this.q.get.get(this.check(p)); return r ? JSON.parse(r.data) : null; }
+  set(p, d) { this.check(p); if (!d || typeof d !== 'object' || Array.isArray(d)) throw fail('invalid_argument', 'ข้อมูลไม่ถูกต้อง'); if (p.startsWith('items/')) this.item(d); this.q.put.run(p, JSON.stringify(d)); this.emit('change', p.split('/')[0], p); }
+  item(d) { if (typeof d.name !== 'string' || !d.name.trim() || !Number.isInteger(d.qty) || d.qty < 0 || !Array.isArray(d.log)) throw fail('invalid_argument', 'ข้อมูลรุ่นไม่ถูกต้อง'); }
+  update(p, d) { const o = this.get(p); if (!o) throw fail('not_found', 'ไม่พบข้อมูลนี้ อาจถูกลบไปแล้ว', 404); this.set(p, { ...o, ...d }); }
+  delete(p) { this.q.del.run(this.check(p)); this.emit('change', p.split('/')[0], p); }
+  col(c) { return Object.fromEntries(this.q.col.all(c + '/', c + '0').map(r => [r.path.slice(c.length + 1), JSON.parse(r.data)])); }
+  acquire(p, holder, ttl) { const n = Date.now(), l = this.leases.get(p); if (l && l.holder !== holder && l.until > n) return false; this.leases.set(p, { holder, until: n + Math.min(10000, Math.max(0, +ttl || 0)) }); return true; }
+  kv(k, v) { if (v === undefined) { const r = this.q.kg.get(k); return r ? JSON.parse(r.v) : null; } this.q.kp.run(k, JSON.stringify(v)); }
+  dump() { return { app: 'stock-check', v: 1, at: new Date().toISOString(), docs: Object.fromEntries(this.db.prepare('SELECT path,data FROM docs').all().map(r => [r.path, JSON.parse(r.data)])) }; }
+  load(f) {
+    const D = f && f.app === 'stock-check' && f.docs; if (!D || typeof D !== 'object') throw fail('invalid_argument', 'ไฟล์นี้ไม่ใช่ไฟล์สำรองของโปรแกรม');
+    for (const [p, d] of Object.entries(D)) { this.check(p); if (!d || typeof d !== 'object') throw fail('invalid_argument', 'ไฟล์สำรองเสียหาย'); if (p.startsWith('items/')) this.item(d); }
+    this.backup('before-import'); this.db.exec('BEGIN IMMEDIATE'); try { this.db.exec('DELETE FROM docs'); for (const [p, d] of Object.entries(D)) this.q.put.run(p, JSON.stringify(d)); this.db.exec('COMMIT'); } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    for (const c of ['items', 'events', 'shelf']) this.emit('change', c, c); return Object.keys(D).filter(p => p.startsWith('items/')).length;
+  }
+  backup(tag) { // เก็บ 14 ไฟล์ล่าสุดของแต่ละแบบ
+    const dir = path.join(this.dir, 'backups'), kind = tag || 'daily', f = path.join(dir, `${kind}_${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+    this.db.prepare('VACUUM INTO ?').run(f); fs.readdirSync(dir).filter(x => x.startsWith(kind + '_') && x.endsWith('.db')).sort().slice(0, -14).forEach(x => fs.unlinkSync(path.join(dir, x))); return f;
+  }
+  close() { this.db.close(); }
+}
+module.exports = { Store, fail };

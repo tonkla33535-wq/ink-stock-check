@@ -1,0 +1,54 @@
+# ออกเวอร์ชันใหม่: แก้เลข version ใน package.json แล้ว push แท็ก v1.2.3
+name: release
+on:
+  push: { tags: ['v*'] }
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env: { GH_TOKEN: '${{ github.token }}' }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: ตรวจว่าแท็กตรงกับ package.json
+        if: startsWith(github.ref, 'refs/tags/')
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - run: npm ci
+      - run: npm test
+      - run: npx electron-builder --win --publish never
+      - name: ติดตั้งและเปิดโปรแกรมจริง
+        run: |
+          V=$(node -p "require('./package.json').version")
+          "dist/StockCheck-Setup-$V.exe" //S
+          "$LOCALAPPDATA/Programs/stock-check/Stock Check.exe" --hidden &
+          node test/smoke.js "$V"
+          taskkill //F //IM "Stock Check.exe" || true
+      - uses: actions/upload-artifact@v4
+        with: { name: installer, path: 'dist/*.exe', retention-days: 7 }
+      - name: ออกเวอร์ชันบน GitHub Releases
+        if: startsWith(github.ref, 'refs/tags/')
+        run: gh release create "$GITHUB_REF_NAME" dist/StockCheck-Setup-*.exe dist/StockCheck-Setup-*.exe.blockmap dist/latest.yml --title "Stock Check $GITHUB_REF_NAME" --generate-notes
+  update-test:
+    # ติดตั้งเวอร์ชันก่อนหน้า แล้วรอดูว่าอัปเดตตัวเองเป็นเวอร์ชันใหม่โดยข้อมูลไม่หาย
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env: { GH_TOKEN: '${{ github.token }}', STOCK_IDLE_MS: '5000' }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          OLD=$(gh release list --exclude-drafts --limit 2 --json tagName -q '.[1].tagName // ""')
+          if [ -z "$OLD" ]; then echo "ยังไม่มีเวอร์ชันก่อนหน้า ข้าม"; exit 0; fi
+          gh release download "$OLD" -p '*.exe' -D old
+          "old/StockCheck-Setup-${OLD#v}.exe" //S
+          "$LOCALAPPDATA/Programs/stock-check/Stock Check.exe" --hidden &
+          node test/smoke.js "${OLD#v}"
+          KEEP=1 node test/smoke.js "${GITHUB_REF_NAME#v}" 420

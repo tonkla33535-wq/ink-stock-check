@@ -1,0 +1,19 @@
+appId: th.stockcheck.app
+productName: Stock Check
+copyright: Copyright © 2026 Stock Check project owner
+directories: { output: dist, buildResources: build }
+files: [src/**, web/**, LICENSE, THIRD-PARTY-NOTICES.md, package.json]
+asarUnpack: ['node_modules/ffmpeg-static/**']
+electronLanguages: [en-US, th]
+win:
+  target: [{ target: nsis, arch: [x64] }]
+  icon: build/icon.png
+nsis:
+  oneClick: true
+  perMachine: false
+  license: build/license.txt
+  artifactName: StockCheck-Setup-${version}.${ext}
+  createDesktopShortcut: always
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+publish: { provider: github }

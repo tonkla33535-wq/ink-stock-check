@@ -1,0 +1,60 @@
+// เว็บเซิร์ฟเวอร์ในวงเน็ตภายใน: คอมเครื่องที่ติดตั้งเป็นผู้ดูแล เครื่องอื่นเบิกและรับเข้าได้
+const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
+const { fail } = require('./store.js'), { okUrl } = require('./camera.js'), line = require('./line.js'), { count } = require('./count.js');
+const WEB = path.join(__dirname, '..', 'web'), MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', txt: 'text/plain; charset=utf-8', png: 'image/png' };
+const CSP = "default-src 'self'; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const SECRETS = ['rtsp', 'line', 'claude'];
+function lanIp() {
+  const L = Object.entries(os.networkInterfaces()).flatMap(([n, a]) => a.filter(x => x.family === 'IPv4' && !x.internal && !x.address.startsWith('169.254.')).map(x => ({ ip: x.address, s: (/vethernet|virtual|vmware|wsl|docker|hyper-v|vpn|tun|tap/i.test(n) ? 10 : 0) + (/^192\.168\./.test(x.address) ? 0 : 1) }))); L.sort((a, b) => a.s - b.s); return L.length ? L[0].ip : '127.0.0.1';
+}
+function createServer({ store, camera, port, version = 'dev', seal = x => x, unseal = x => x, updater = null, license = '' }) {
+  const cfg = () => { const c = store.kv('cfg') || {}, o = { ...c }; for (const k of SECRETS) if (c[k]) try { o[k] = unseal(c[k]); } catch { o[k] = ''; } return o; };
+  const base = () => cfg().base || `http://${lanIp()}:${srv.address() ? srv.address().port : port}`;
+  const loop = a => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
+  const clients = new Set(); store.on('change', c => clients.forEach(r => r.write(`data: ${c}\n\n`)));
+  const beat = setInterval(() => clients.forEach(r => r.write(': \n\n')), 25000); beat.unref();
+  const state = { lastUse: 0 };
+  const hostOk = h => { let n; try { n = new URL('http://' + h).hostname.toLowerCase(); } catch { return false; } return n === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(n) || n === '[::1]' || n === os.hostname().toLowerCase() || (cfg().base && n === new URL(cfg().base).hostname.toLowerCase()); };
+  const body = req => new Promise((ok, no) => { const p = []; let n = 0; req.on('data', d => { n += d.length; if (n > 60e6) { no(fail('too_big', 'ไฟล์ใหญ่เกินไป', 413)); req.destroy(); } else p.push(d); }); req.on('end', () => { try { ok(JSON.parse(Buffer.concat(p).toString())); } catch { no(fail('invalid_argument', 'ข้อมูลไม่ถูกต้อง')); } }); req.on('error', no); });
+  const settings = () => { const c = cfg(); return { has: Object.fromEntries(SECRETS.map(k => [k, !!c[k]])), lineTo: c.lineTo || '', base: c.base || '', autoBase: `http://${lanIp()}:${port}`, autoUpdate: c.autoUpdate !== false, lineLast: store.kv('lineLast'), update: updater ? updater.state() : null, version, dir: store.dir }; };
+  const LAN_NO = (o, p) => o === 'delete' || (o !== 'get' && /^shelf\/(config|watch|base)$/.test(p));
+  const api = {
+    'GET /api/info': (_, a) => ({ admin: a, base: base(), version, rtsp: !!cfg().rtsp, claude: !!cfg().claude }),
+    'GET /api/docs': (u) => { const c = u.searchParams.get('c'); if (!/^(items|archive|examples|events|shelf)$/.test(c)) throw fail('invalid_argument'); return { docs: store.col(c) }; },
+    'POST /api/db': (_, a, b) => {
+      const { op, path: p, data } = b; if (!a && LAN_NO(op, String(p))) throw fail('forbidden', 'ทำรายการนี้ได้ที่คอมเครื่องที่ติดตั้งโปรแกรมเท่านั้น', 403);
+      if (op === 'get') return { data: store.get(p) }; if (op === 'set') store.set(p, data); else if (op === 'update') store.update(p, data); else if (op === 'delete') store.delete(p); else if (op === 'acquire') return { acquired: store.acquire(store.check(p), String(b.holder), b.ttlMs) }; else throw fail('invalid_argument'); return {};
+    },
+    'ADMIN GET /api/settings': settings,
+    'ADMIN POST /api/settings': (_, __, b) => {
+      const c = store.kv('cfg') || {}; if (typeof b.rtsp === 'string' && b.rtsp && !okUrl(b.rtsp.trim())) throw fail('invalid_argument', 'ที่อยู่กล้องต้องขึ้นต้นด้วย rtsp://'); if (typeof b.base === 'string' && b.base && !/^http:\/\/[\w.-]+(:\d+)?$/.test(b.base.trim())) throw fail('invalid_argument', 'ที่อยู่ต้องเป็นแบบ http://192.168.1.50:8321'); if (b.lineTo && !/^[UCR][0-9a-f]{32}$/.test(b.lineTo.trim())) throw fail('invalid_argument', 'User ID หรือ Group ID ไม่ถูกต้อง ถ้าไม่แน่ใจให้เว้นว่าง');
+      for (const k of SECRETS) if (typeof b[k] === 'string') c[k] = b[k].trim() ? seal(b[k].trim()) : ''; for (const k of ['lineTo', 'base']) if (typeof b[k] === 'string') c[k] = b[k].trim(); if (typeof b.autoUpdate === 'boolean') c.autoUpdate = b.autoUpdate; store.kv('cfg', c); camera.use(cfg().rtsp || ''); if (b.line || typeof b.lineTo === 'string') notifier.wait = 0; return settings();
+    },
+    'ADMIN POST /api/line-test': async () => { const c = cfg(); if (!c.line) throw fail('invalid_argument', 'ใส่ Channel access token ก่อน'); try { await line.send(c.line, c.lineTo, 'ทดสอบแจ้งเตือนจากโปรแกรมสต็อก'); } catch (e) { throw fail('line', e.message); } store.kv('lineLast', { at: Date.now(), ok: true, msg: 'ส่งข้อความทดสอบสำเร็จ' }); return {}; },
+    'ADMIN POST /api/count': async (_, __, b) => { const k = cfg().claude; if (!k) throw fail('ai', 'ยังไม่ได้ใส่ Claude API key ในหน้าตั้งค่า ใช้ตรวจแบบเร็วแทนได้'); if (typeof b.prompt !== 'string' || !Array.isArray(b.images) || !b.images.length || b.images.length > 8) throw fail('invalid_argument'); return { data: await count(k, b.prompt, b.images) }; },
+    'ADMIN GET /api/export': () => store.dump(),
+    'ADMIN POST /api/import': (_, __, b) => ({ n: store.load(b) }),
+    'ADMIN POST /api/update': async () => { if (!updater) throw fail('update', 'เวอร์ชันนี้ยังไม่ได้เชื่อมกับ GitHub'); await updater.check(); return updater.state(); }
+  };
+  const srv = http.createServer(async (req, res) => {
+    const json = (s, o) => { res.writeHead(s, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(o)); };
+    res.setHeader('content-security-policy', CSP); res.setHeader('x-content-type-options', 'nosniff'); res.setHeader('referrer-policy', 'no-referrer');
+    try {
+      if (!hostOk(req.headers.host || '')) throw fail('forbidden', 'ที่อยู่ไม่ถูกต้อง', 403); const u = new URL(req.url, 'http://x'), admin = loop(req.socket.remoteAddress), p = u.pathname;
+      if (p.startsWith('/api/')) {
+        const from = req.headers['sec-fetch-site']; if (from && from !== 'same-origin' && from !== 'none') throw fail('forbidden', '', 403);
+        if (p === '/api/events') { res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' }); res.write(': \n\n'); clients.add(res); req.on('close', () => clients.delete(res)); return; }
+        if (p === '/api/cam.jpg' && req.method === 'GET') { if (!admin) throw fail('forbidden', '', 403); let f; try { f = await camera.read(); } catch (e) { throw fail('camera', e.message, 503); } res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' }); return res.end(f); }
+        const k = req.method + ' ' + p, h = api[k] || (api['ADMIN ' + k] && (admin ? api['ADMIN ' + k] : () => { throw fail('forbidden', 'ตั้งค่าได้ที่คอมเครื่องที่ติดตั้งโปรแกรมเท่านั้น', 403); })); if (!h) throw fail('not_found', '', 404); let b;
+        if (req.method === 'POST') { if (!/^application\/json/.test(req.headers['content-type'] || '') || (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) throw fail('forbidden', '', 403); b = await body(req); if (!b || typeof b !== 'object') throw fail('invalid_argument'); if (!req.headers['x-watch']) state.lastUse = Date.now(); }
+        return json(200, await h(u, admin, b));
+      }
+      if (req.method !== 'GET') throw fail('not_found', '', 404); if (p === '/license.txt') { res.writeHead(200, { 'content-type': MIME.txt }); return res.end(license); }
+      const f = path.join(WEB, p === '/' ? 'index.html' : path.normalize(p)); if (!f.startsWith(WEB + path.sep)) throw fail('not_found', '', 404); let d; try { d = await fs.promises.readFile(f); } catch { throw fail('not_found', '', 404); }
+      res.writeHead(200, { 'content-type': MIME[f.split('.').pop()] || 'application/octet-stream', 'cache-control': 'no-cache' }); res.end(d);
+    } catch (e) { if (!e.status) console.error(e.message); if (!res.headersSent) json(e.status || 500, { code: e.code || 'error', th: e.th || undefined }); else res.end(); }
+  });
+  const notifier = new line.Notifier(store, cfg); camera.use(cfg().rtsp || '');
+  return { srv, cfg, base, state, notifier, listen: () => new Promise((ok, no) => { srv.once('error', no); srv.listen(port, '0.0.0.0', () => { notifier.start(); ok(srv.address().port); }); }), close: () => { clearInterval(beat); notifier.stop(); camera.stop(); clients.forEach(r => r.end()); srv.close(); srv.closeAllConnections(); } };
+}
+module.exports = { createServer, lanIp };
