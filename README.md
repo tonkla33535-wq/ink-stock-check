@@ -19,6 +19,8 @@
 - รหัสกล้อง โทเคน LINE และ API key เข้ารหัสด้วยบัญชี Windows และไม่รวมในไฟล์สำรอง ห้ามใส่ข้อมูลเหล่านี้หรือไฟล์สำรองลงใน repository
 
 ## สำหรับผู้พัฒนา
-`npm ci`, `npm start`, `npm test` ออกเวอร์ชันใหม่ด้วย `npm version patch` แล้ว `git push --follow-tags`
+`npm ci`, `npm start`, `npm test` ออกเวอร์ชันใหม่โดยแก้เลข `version` ใน package.json แล้วสร้าง Release พร้อมแท็กเลขเดียวกัน (เช่น `v1.0.1`) บนเว็บ GitHub ระบบจะทดสอบบน Windows และแนบไฟล์ติดตั้งให้เอง
+
+Repository ต้องเป็น Public โปรแกรมจึงจะอัปเดตเองได้
 
 ลิขสิทธิ์ดูใน [LICENSE](LICENSE) ส่วนประกอบของผู้อื่นดูใน [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)

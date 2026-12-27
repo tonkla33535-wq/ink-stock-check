@@ -1,4 +1,4 @@
-# ออกเวอร์ชันใหม่: แก้เลข version ใน package.json แล้ว push แท็ก v1.2.3
+# ออกเวอร์ชันใหม่: แก้เลข version ใน package.json แล้วสร้าง Release พร้อมแท็ก v1.2.3 บนเว็บ GitHub ไฟล์ติดตั้งจะแนบให้เอง
 name: release
 on:
   push: { tags: ['v*'] }
@@ -31,7 +31,10 @@ jobs:
         with: { name: installer, path: 'dist/*.exe', retention-days: 7 }
       - name: ออกเวอร์ชันบน GitHub Releases
         if: startsWith(github.ref, 'refs/tags/')
-        run: gh release create "$GITHUB_REF_NAME" dist/StockCheck-Setup-*.exe dist/StockCheck-Setup-*.exe.blockmap dist/latest.yml --title "Stock Check $GITHUB_REF_NAME" --generate-notes
+        run: |
+          F=(dist/StockCheck-Setup-*.exe dist/StockCheck-Setup-*.exe.blockmap dist/latest.yml)
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then gh release upload "$GITHUB_REF_NAME" "${F[@]}"
+          else gh release create "$GITHUB_REF_NAME" "${F[@]}" --title "Stock Check $GITHUB_REF_NAME" --generate-notes; fi
   update-test:
     # ติดตั้งเวอร์ชันก่อนหน้า แล้วรอดูว่าอัปเดตตัวเองเป็นเวอร์ชันใหม่โดยข้อมูลไม่หาย
     needs: build
