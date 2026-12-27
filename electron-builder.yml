@@ -1,6 +1,6 @@
 appId: th.stockcheck.app
 productName: Stock Check
-copyright: Copyright © 2026 Stock Check project owner
+copyright: Copyright © 2026 Peerapong Suwankeere
 directories: { output: dist, buildResources: build }
 files: [src/**, web/**, LICENSE, THIRD-PARTY-NOTICES.md, package.json]
 asarUnpack: ['node_modules/ffmpeg-static/**']

@@ -16,6 +16,10 @@ async function send(token, to, text, key = randomUUID()) {
   let r; try { r = await fetch(API + '/v2/bot/message/' + (to ? 'push' : 'broadcast'), { method: 'POST', signal: AbortSignal.timeout(20000), headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token, 'x-line-retry-key': key }, body: JSON.stringify({ ...(to ? { to } : {}), messages: [{ type: 'text', text: text.slice(0, 4900) }] }) }); } catch { throw new Error('ต่อ LINE ไม่ได้ ตรวจอินเทอร์เน็ตของคอม'); }
   if (r.ok || r.status === 409) return; const m = r.status === 401 ? 'Channel access token ไม่ถูกต้องหรือหมดอายุ' : r.status === 429 ? 'ส่งครบโควตาข้อความของเดือนนี้แล้ว หรือส่งถี่เกินไป' : r.status === 400 ? 'LINE ไม่รับข้อความ ตรวจ User ID หรือ Group ID หรือเว้นว่างไว้' : 'LINE ตอบกลับผิดพลาด ' + r.status; throw new Error(m);
 }
+async function botInfo(token) { // ชื่อและไอดีของ OA ใช้ยืนยันว่าโทเคนถูกบัญชี
+  let r; try { r = await fetch(API + '/v2/bot/info', { signal: AbortSignal.timeout(15000), headers: { authorization: 'Bearer ' + token } }); } catch { throw new Error('ต่อ LINE ไม่ได้ ตรวจอินเทอร์เน็ตของคอม'); }
+  if (!r.ok) throw new Error(r.status === 401 ? 'Channel access token ไม่ถูกต้อง คัดลอกใหม่ทั้งบรรทัด และดูว่าไม่ใช่ Channel secret' : 'LINE ตอบกลับผิดพลาด ' + r.status); const j = await r.json(); return { name: String(j.displayName || ''), id: String(j.basicId || '') };
+}
 class Notifier {
   constructor(store, cfg) { this.store = store; this.cfg = cfg; this.wait = 0; }
   start(ms = 60000) { const f = () => this.tick().catch(e => console.error('line', e.message)); this.t = setInterval(f, ms); this.store.on('change', () => { clearTimeout(this.d); this.d = setTimeout(f, 3000); }); f(); }
@@ -29,4 +33,4 @@ class Notifier {
     } finally { this.busy = false; }
   }
 }
-module.exports = { decide, send, Notifier };
+module.exports = { decide, send, botInfo, Notifier };

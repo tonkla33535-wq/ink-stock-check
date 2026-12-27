@@ -1,13 +1,13 @@
 // เว็บเซิร์ฟเวอร์ในวงเน็ตภายใน: คอมเครื่องที่ติดตั้งเป็นผู้ดูแล เครื่องอื่นเบิกและรับเข้าได้
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
-const { fail } = require('./store.js'), { okUrl } = require('./camera.js'), line = require('./line.js'), { count } = require('./count.js');
+const { fail } = require('./store.js'), { okUrl, find, discover } = require('./camera.js'), line = require('./line.js'), { count } = require('./count.js'), report = require('./report.js');
 const WEB = path.join(__dirname, '..', 'web'), MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', txt: 'text/plain; charset=utf-8', png: 'image/png' };
 const CSP = "default-src 'self'; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const SECRETS = ['rtsp', 'line', 'claude'];
 function lanIp() {
   const L = Object.entries(os.networkInterfaces()).flatMap(([n, a]) => a.filter(x => x.family === 'IPv4' && !x.internal && !x.address.startsWith('169.254.')).map(x => ({ ip: x.address, s: (/vethernet|virtual|vmware|wsl|docker|hyper-v|vpn|tun|tap/i.test(n) ? 10 : 0) + (/^192\.168\./.test(x.address) ? 0 : 1) }))); L.sort((a, b) => a.s - b.s); return L.length ? L[0].ip : '127.0.0.1';
 }
-function createServer({ store, camera, port, version = 'dev', seal = x => x, unseal = x => x, updater = null, license = '' }) {
+function createServer({ store, camera, port, version = 'dev', seal = x => x, unseal = x => x, updater = null, license = '', pdf = null }) {
   const cfg = () => { const c = store.kv('cfg') || {}, o = { ...c }; for (const k of SECRETS) if (c[k]) try { o[k] = unseal(c[k]); } catch { o[k] = ''; } return o; };
   const base = () => cfg().base || `http://${lanIp()}:${srv.address() ? srv.address().port : port}`;
   const loop = a => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
@@ -16,7 +16,8 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
   const state = { lastUse: 0 };
   const hostOk = h => { let n; try { n = new URL('http://' + h).hostname.toLowerCase(); } catch { return false; } return n === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(n) || n === '[::1]' || n === os.hostname().toLowerCase() || (cfg().base && n === new URL(cfg().base).hostname.toLowerCase()); };
   const body = req => new Promise((ok, no) => { const p = []; let n = 0; req.on('data', d => { n += d.length; if (n > 60e6) { no(fail('too_big', 'ไฟล์ใหญ่เกินไป', 413)); req.destroy(); } else p.push(d); }); req.on('end', () => { try { ok(JSON.parse(Buffer.concat(p).toString())); } catch { no(fail('invalid_argument', 'ข้อมูลไม่ถูกต้อง')); } }); req.on('error', no); });
-  const settings = () => { const c = cfg(); return { has: Object.fromEntries(SECRETS.map(k => [k, !!c[k]])), lineTo: c.lineTo || '', base: c.base || '', autoBase: `http://${lanIp()}:${port}`, autoUpdate: c.autoUpdate !== false, lineLast: store.kv('lineLast'), update: updater ? updater.state() : null, version, dir: store.dir }; };
+  const settings = () => { const c = cfg(); return { has: Object.fromEntries(SECRETS.map(k => [k, !!c[k]])), lineTo: c.lineTo || '', base: c.base || '', org: c.org || '', lineBot: c.line ? store.kv('lineBot') : null, autoBase: `http://${lanIp()}:${port}`, autoUpdate: c.autoUpdate !== false, lineLast: store.kv('lineLast'), update: updater ? updater.state() : null, version, dir: store.dir }; };
+  let finding = false; const doc = u => { const q = k => u.searchParams.get(k) || '', kind = q('kind') === 'stock' ? 'stock' : 'history'; return report.html({ kind, items: store.col('items'), archive: store.col('archive'), from: q('from'), to: q('to'), org: cfg().org }); };
   const LAN_NO = (o, p) => o === 'delete' || (o !== 'get' && /^shelf\/(config|watch|base)$/.test(p));
   const api = {
     'GET /api/info': (_, a) => ({ admin: a, base: base(), version, rtsp: !!cfg().rtsp, claude: !!cfg().claude }),
@@ -28,8 +29,11 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
     'ADMIN GET /api/settings': settings,
     'ADMIN POST /api/settings': (_, __, b) => {
       const c = store.kv('cfg') || {}; if (typeof b.rtsp === 'string' && b.rtsp && !okUrl(b.rtsp.trim())) throw fail('invalid_argument', 'ที่อยู่กล้องต้องขึ้นต้นด้วย rtsp://'); if (typeof b.base === 'string' && b.base && !/^http:\/\/[\w.-]+(:\d+)?$/.test(b.base.trim())) throw fail('invalid_argument', 'ที่อยู่ต้องเป็นแบบ http://192.168.1.50:8321'); if (b.lineTo && !/^[UCR][0-9a-f]{32}$/.test(b.lineTo.trim())) throw fail('invalid_argument', 'User ID หรือ Group ID ไม่ถูกต้อง ถ้าไม่แน่ใจให้เว้นว่าง');
-      for (const k of SECRETS) if (typeof b[k] === 'string') c[k] = b[k].trim() ? seal(b[k].trim()) : ''; for (const k of ['lineTo', 'base']) if (typeof b[k] === 'string') c[k] = b[k].trim(); if (typeof b.autoUpdate === 'boolean') c.autoUpdate = b.autoUpdate; store.kv('cfg', c); camera.use(cfg().rtsp || ''); if (b.line || typeof b.lineTo === 'string') notifier.wait = 0; return settings();
+      for (const k of SECRETS) if (typeof b[k] === 'string') c[k] = b[k].trim() ? seal(b[k].trim()) : ''; for (const k of ['lineTo', 'base', 'org']) if (typeof b[k] === 'string') c[k] = b[k].trim().slice(0, 200); if (typeof b.line === 'string') store.kv('lineBot', null); if (typeof b.autoUpdate === 'boolean') c.autoUpdate = b.autoUpdate; store.kv('cfg', c); camera.use(cfg().rtsp || ''); if (b.line || typeof b.lineTo === 'string') notifier.wait = 0; return settings();
     },
+    'ADMIN POST /api/line-connect': async (_, __, b) => { const t = String(b.line || '').trim(); if (!t) throw fail('invalid_argument', 'วาง Channel access token ก่อน'); let i; try { i = await line.botInfo(t); } catch (e) { throw fail('line', e.message); } api['ADMIN POST /api/settings'](_, __, { line: t }); store.kv('lineBot', i); return settings(); },
+    'ADMIN POST /api/cam-discover': async () => ({ found: await discover() }),
+    'ADMIN POST /api/cam-connect': async (_, __, b) => { if (finding) throw fail('busy', 'กำลังต่อกล้องอยู่ รอสักครู่', 409); finding = true; try { const r = await find(camera.bin, b); api['ADMIN POST /api/settings'](_, __, { rtsp: r.url }); return { img: r.frame.toString('base64') }; } catch (e) { throw e.status ? e : fail('camera', e.message, 503); } finally { finding = false; } },
     'ADMIN POST /api/line-test': async () => { const c = cfg(); if (!c.line) throw fail('invalid_argument', 'ใส่ Channel access token ก่อน'); try { await line.send(c.line, c.lineTo, 'ทดสอบแจ้งเตือนจากโปรแกรมสต็อก'); } catch (e) { throw fail('line', e.message); } store.kv('lineLast', { at: Date.now(), ok: true, msg: 'ส่งข้อความทดสอบสำเร็จ' }); return {}; },
     'ADMIN POST /api/count': async (_, __, b) => { const k = cfg().claude; if (!k) throw fail('ai', 'ยังไม่ได้ใส่ Claude API key ในหน้าตั้งค่า ใช้ตรวจแบบเร็วแทนได้'); if (typeof b.prompt !== 'string' || !Array.isArray(b.images) || !b.images.length || b.images.length > 8) throw fail('invalid_argument'); return { data: await count(k, b.prompt, b.images) }; },
     'ADMIN GET /api/export': () => store.dump(),
@@ -45,11 +49,13 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
         const from = req.headers['sec-fetch-site']; if (from && from !== 'same-origin' && from !== 'none') throw fail('forbidden', '', 403);
         if (p === '/api/events') { res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' }); res.write(': \n\n'); clients.add(res); req.on('close', () => clients.delete(res)); return; }
         if (p === '/api/cam.jpg' && req.method === 'GET') { if (!admin) throw fail('forbidden', '', 403); let f; try { f = await camera.read(); } catch (e) { throw fail('camera', e.message, 503); } res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' }); return res.end(f); }
+        if (p === '/api/report.pdf' && req.method === 'GET') { doc(u); if (!pdf) throw fail('pdf', 'สร้าง PDF ไม่ได้ในเวอร์ชันนี้', 501); let f; try { f = await pdf('report' + u.search); } catch (e) { console.error('pdf', e.message); throw fail('pdf', 'สร้าง PDF ไม่สำเร็จ ลองใหม่อีกครั้ง', 500); } res.writeHead(200, { 'content-type': 'application/pdf', 'cache-control': 'no-store' }); return res.end(f); }
         const k = req.method + ' ' + p, h = api[k] || (api['ADMIN ' + k] && (admin ? api['ADMIN ' + k] : () => { throw fail('forbidden', 'ตั้งค่าได้ที่คอมเครื่องที่ติดตั้งโปรแกรมเท่านั้น', 403); })); if (!h) throw fail('not_found', '', 404); let b;
         if (req.method === 'POST') { if (!/^application\/json/.test(req.headers['content-type'] || '') || (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) throw fail('forbidden', '', 403); b = await body(req); if (!b || typeof b !== 'object') throw fail('invalid_argument'); if (!req.headers['x-watch']) state.lastUse = Date.now(); }
         return json(200, await h(u, admin, b));
       }
       if (req.method !== 'GET') throw fail('not_found', '', 404); if (p === '/license.txt') { res.writeHead(200, { 'content-type': MIME.txt }); return res.end(license); }
+      if (p === '/report') { const h = doc(u); res.writeHead(200, { 'content-type': MIME.html, 'cache-control': 'no-store' }); return res.end(h); }
       const f = path.join(WEB, p === '/' ? 'index.html' : path.normalize(p)); if (!f.startsWith(WEB + path.sep)) throw fail('not_found', '', 404); let d; try { d = await fs.promises.readFile(f); } catch { throw fail('not_found', '', 404); }
       res.writeHead(200, { 'content-type': MIME[f.split('.').pop()] || 'application/octet-stream', 'cache-control': 'no-cache' }); res.end(d);
     } catch (e) { if (!e.status) console.error(e.message); if (!res.headersSent) json(e.status || 500, { code: e.code || 'error', th: e.th || undefined }); else res.end(); }

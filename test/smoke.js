@@ -9,5 +9,6 @@ const post = (p, b) => fetch(U + p, { method: 'POST', headers: { 'content-type':
   // กล้องจำลองที่ปฏิเสธรหัสผ่าน: ยืนยันว่า ffmpeg เปิดได้และคุย RTSP จริง
   const srv = require('net').createServer(k => { k.on('error', () => { }); k.on('data', b => { const n = /CSeq: *(\d+)/i.exec(b); k.write(`RTSP/1.0 401 Unauthorized\r\nCSeq: ${n ? n[1] : 1}\r\nWWW-Authenticate: Basic realm="x"\r\n\r\n`); }); }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const s = await (await post('/api/settings', { rtsp: `rtsp://u:bad@127.0.0.1:${srv.address().port}/x` })).json(); if (!s.has.rtsp) throw Error('บันทึกค่าลับไม่ได้'); const c = await fetch(U + '/api/cam.jpg'), j = await c.json(); if (c.status !== 503 || !/รหัสผ่านของกล้อง/.test(j.th)) throw Error('ffmpeg ไม่ทำงาน ' + JSON.stringify(j));
+  if (want !== '1.0.0') { const r = await fetch(U + '/api/report.pdf?kind=history'), b = Buffer.from(await r.arrayBuffer()); if (r.status !== 200 || b.subarray(0, 5).toString() !== '%PDF-' || b.length < 5000) throw Error('สร้าง PDF ไม่ได้ ' + r.status); }
   if (!(await (await fetch(U + '/')).text()).includes('สต็อกหมึก')) throw Error('หน้าเว็บไม่ขึ้น'); await post('/api/settings', { rtsp: '' }); console.log('ผ่าน เวอร์ชัน', v); process.exit(0);
 })().catch(e => { console.error(e.message); process.exit(1); });

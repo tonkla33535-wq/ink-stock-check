@@ -12,6 +12,12 @@ function page(show, q = '') {
   w.webContents.setWindowOpenHandler(({ url: u }) => { if (/^https:\/\//.test(u)) shell.openExternal(u); return { action: 'deny' }; }); w.webContents.on('will-navigate', (e, u) => { if (!u.startsWith(url)) e.preventDefault(); });
   w.loadURL(url + q); return w;
 }
+// แปลงหน้ารายงานเป็น PDF ทีละงาน ใช้ได้ทั้งจากคอมและมือถือ
+let line = Promise.resolve(); const FOOT = '<div style="width:100%;font-size:11px;text-align:center;color:#444">หน้า <span class="pageNumber"></span> จาก <span class="totalPages"></span></div>';
+const pdf = q => line = line.catch(() => { }).then(async () => {
+  const w = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false } }); let t;
+  try { return await Promise.race([(async () => { await w.loadURL(url + q); await w.webContents.executeJavaScript('document.fonts.ready.then(() => 1)'); return w.webContents.printToPDF({ pageSize: 'A4', printBackground: true, displayHeaderFooter: true, headerTemplate: '<span></span>', footerTemplate: FOOT, margins: { top: .55, bottom: .65, left: .55, right: .55 } }); })(), new Promise((_, no) => t = setTimeout(no, 45000, new Error('timeout')))]); } finally { clearTimeout(t); w.destroy(); }
+});
 function open() { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); return; } win = page(true); win.on('close', e => { if (!quitting) { e.preventDefault(); win.hide(); } }); win.on('closed', () => win = null); }
 // ตัวเฝ้ากล้องเป็นหน้าต่างซ่อน เปิดปิดตามการตั้งค่า shelf/watch
 let sig = ''; function syncWatch() {
@@ -34,10 +40,11 @@ app.on('before-quit', () => { quitting = true; }); app.on('will-quit', () => { i
 app.whenReady().then(async () => {
   const dir = path.join(app.getPath('userData'), 'data'); fs.mkdirSync(dir, { recursive: true }); store = new Store(dir);
   const can = safeStorage.isEncryptionAvailable(), seal = v => can ? 'e:' + safeStorage.encryptString(v).toString('base64') : 'p:' + v, unseal = v => v.startsWith('e:') ? safeStorage.decryptString(Buffer.from(v.slice(2), 'base64')) : v.slice(2);
-  const lic = path.join(__dirname, '..', 'LICENSE'), upd = { check: () => { }, state: () => null }; S = createServer({ store, camera: new Camera(ffmpeg()), port: PORT, version: app.getVersion(), seal, unseal, updater: upd, license: fs.readFileSync(lic, 'utf8') + '\n\n' + fs.readFileSync(path.join(__dirname, '..', 'THIRD-PARTY-NOTICES.md'), 'utf8') });
+  const lic = path.join(__dirname, '..', 'LICENSE'), upd = { check: () => { }, state: () => null }; S = createServer({ store, camera: new Camera(ffmpeg()), port: PORT, version: app.getVersion(), seal, unseal, updater: upd, pdf, license: fs.readFileSync(lic, 'utf8') + '\n\n' + fs.readFileSync(path.join(__dirname, '..', 'THIRD-PARTY-NOTICES.md'), 'utf8') });
   try { await S.listen(); } catch (e) { dialog.showErrorBox('Stock Check', e.code === 'EADDRINUSE' ? `มีโปรแกรมอื่นใช้พอร์ต ${PORT} อยู่ ปิดโปรแกรมนั้นแล้วเปิดใหม่` : 'เปิดโปรแกรมไม่ได้: ' + e.message); app.exit(1); return; }
   Object.assign(upd, updates());
-  session.defaultSession.setPermissionRequestHandler((wc, p, cb) => cb(p === 'media' && wc.getURL().startsWith(url))); session.defaultSession.setPermissionCheckHandler((wc, p, origin) => p === 'media' && url.startsWith(origin));
+  session.defaultSession.setPermissionRequestHandler((wc, p, cb) => cb((p === 'media' || p === 'clipboard-sanitized-write') && wc.getURL().startsWith(url))); session.defaultSession.setPermissionCheckHandler((wc, p, origin) => (p === 'media' || p === 'clipboard-sanitized-write') && url.startsWith(origin));
+  session.defaultSession.on('will-download', (e, d) => d.once('done', (_, s) => { if (s === 'completed' && /\.pdf$/i.test(d.getSavePath())) shell.openPath(d.getSavePath()); }));
   if (app.isPackaged && !process.env.STOCK_DATA) app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
   powerSaveBlocker.start('prevent-app-suspension');
   const daily = () => { try { const d = new Date().toDateString(); if (store && store.kv('backupDay') !== d) { store.backup(); store.kv('backupDay', d); } } catch (e) { console.error('backup', e.message); } }; daily(); setInterval(daily, 36e5);
