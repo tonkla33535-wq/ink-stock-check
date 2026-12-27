@@ -1,6 +1,6 @@
-// เว็บเซิร์ฟเวอร์ในวงเน็ตภายใน: คอมเครื่องที่ติดตั้งเป็นผู้ดูแล เครื่องอื่นเบิกและรับเข้าได้
+// เว็บเซิร์ฟเวอร์ในวงเน็ตภายใน: คอมเครื่องที่ติดตั้งเป็นผู้ดูแล เครื่องอื่นเบิกและรับเข้าได้เลย ส่วนหลังบ้านต้องล็อกอิน
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
-const { fail } = require('./store.js'), { okUrl, find, discover } = require('./camera.js'), line = require('./line.js'), { count } = require('./count.js'), report = require('./report.js');
+const { fail } = require('./store.js'), { okUrl, find, discover } = require('./camera.js'), line = require('./line.js'), { count } = require('./count.js'), report = require('./report.js'), { Auth, KEEP } = require('./auth.js');
 const WEB = path.join(__dirname, '..', 'web'), MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', txt: 'text/plain; charset=utf-8', png: 'image/png' };
 const CSP = "default-src 'self'; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const SECRETS = ['rtsp', 'line', 'claude'];
@@ -15,17 +15,21 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
   const beat = setInterval(() => clients.forEach(r => r.write(': \n\n')), 25000); beat.unref();
   const state = { lastUse: 0 };
   const hostOk = h => { let n; try { n = new URL('http://' + h).hostname.toLowerCase(); } catch { return false; } return n === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(n) || n === '[::1]' || n === os.hostname().toLowerCase() || (cfg().base && n === new URL(cfg().base).hostname.toLowerCase()); };
-  const body = req => new Promise((ok, no) => { const p = []; let n = 0; req.on('data', d => { n += d.length; if (n > 60e6) { no(fail('too_big', 'ไฟล์ใหญ่เกินไป', 413)); req.destroy(); } else p.push(d); }); req.on('end', () => { try { ok(JSON.parse(Buffer.concat(p).toString())); } catch { no(fail('invalid_argument', 'ข้อมูลไม่ถูกต้อง')); } }); req.on('error', no); });
-  const settings = () => { const c = cfg(); return { has: Object.fromEntries(SECRETS.map(k => [k, !!c[k]])), lineTo: c.lineTo || '', notify: { ...line.ON, ...c.notify }, base: c.base || '', org: c.org || '', lineBot: c.line ? store.kv('lineBot') : null, autoBase: `http://${lanIp()}:${port}`, autoUpdate: c.autoUpdate !== false, lineLast: store.kv('lineLast'), update: updater ? updater.state() : null, version, dir: store.dir }; };
+  const auth = new Auth(store), body = (req, max = 60e6) => new Promise((ok, no) => { const p = []; let n = 0; req.on('data', d => { n += d.length; if (n > max) { no(fail('too_big', 'ไฟล์ใหญ่เกินไป', 413)); req.destroy(); } else p.push(d); }); req.on('end', () => { try { ok(JSON.parse(Buffer.concat(p).toString())); } catch { no(fail('invalid_argument', 'ข้อมูลไม่ถูกต้อง')); } }); req.on('error', no); });
+  const settings = () => { const c = cfg(); return { has: Object.fromEntries(SECRETS.map(k => [k, !!c[k]])), lineTo: c.lineTo || '', notify: { ...line.ON, ...c.notify }, base: c.base || '', org: c.org || '', lineBot: c.line ? store.kv('lineBot') : null, autoBase: `http://${lanIp()}:${port}`, autoUpdate: c.autoUpdate !== false, lineLast: store.kv('lineLast'), update: updater ? updater.state() : null, version, dir: store.dir, users: auth.list() }; };
   let finding = false; const doc = u => { const q = k => u.searchParams.get(k) || '', kind = q('kind') === 'stock' ? 'stock' : 'history'; return report.html({ kind, items: store.col('items'), archive: store.col('archive'), from: q('from'), to: q('to'), org: cfg().org }); };
-  const LAN_NO = (o, p) => o === 'delete' || (o !== 'get' && /^shelf\/(config|watch|base)$/.test(p));
+  const need = w => w.u ? fail('forbidden', 'บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้', 403) : fail('login', 'เข้าสู่ระบบก่อน', 403);
   const api = {
-    'GET /api/info': (_, a) => ({ admin: a, base: base(), version, rtsp: !!cfg().rtsp, claude: !!cfg().claude }),
-    'GET /api/docs': (u) => { const c = u.searchParams.get('c'); if (!/^(items|archive|examples|events|shelf)$/.test(c)) throw fail('invalid_argument'); return { docs: store.col(c) }; },
-    'POST /api/db': (_, a, b) => {
-      const { op, path: p, data } = b; if (!a && LAN_NO(op, String(p))) throw fail('forbidden', 'ทำรายการนี้ได้ที่คอมเครื่องที่ติดตั้งโปรแกรมเท่านั้น', 403);
-      if (op === 'get') return { data: store.get(p) }; if (op === 'set') store.set(p, data); else if (op === 'update') store.update(p, data); else if (op === 'delete') store.delete(p); else if (op === 'acquire') return { acquired: store.acquire(store.check(p), String(b.holder), b.ttlMs) }; else throw fail('invalid_argument'); return {};
+    'GET /api/info': (_, w) => ({ admin: w.lv > 1, view: w.lv > 0, local: w.local, user: w.u, base: base(), version, rtsp: !!cfg().rtsp, claude: !!cfg().claude }),
+    'GET /api/docs': (u, w) => {
+      const c = u.searchParams.get('c'); if (!/^(items|archive|examples|events|shelf)$/.test(c)) throw fail('invalid_argument'); if (w.lv < (c === 'items' ? 0 : c === 'archive' ? 1 : 2)) throw need(w);
+      const docs = store.col(c); if (c === 'items' && !w.lv) for (const k in docs) { const { code, name, color, qty, min, cap } = docs[k]; docs[k] = { code, name, color, qty, min, cap }; } return { docs }; // ไม่ส่งชื่อผู้เบิกให้คนที่ไม่ได้ล็อกอิน
     },
+    'POST /api/move': (_, __, b) => ({ b: store.move(b) }),
+    'ADMIN POST /api/db': (_, __, b) => {
+      const { op, path: p, data } = b; if (op === 'get') return { data: store.get(p) }; if (op === 'set') store.set(p, data); else if (op === 'update') store.update(p, data); else if (op === 'delete') store.delete(p); else if (op === 'acquire') return { acquired: store.acquire(store.check(p), String(b.holder), b.ttlMs) }; else throw fail('invalid_argument'); return {};
+    },
+    'LOCAL POST /api/users': async (_, __, b) => { if (b.del) auth.remove(b.u); else await auth.save(b.u, b.pass, b.role); return settings(); },
     'ADMIN GET /api/settings': settings,
     'ADMIN POST /api/settings': (_, __, b) => {
       const c = store.kv('cfg') || {}; if (typeof b.rtsp === 'string' && b.rtsp && !okUrl(b.rtsp.trim())) throw fail('invalid_argument', 'ที่อยู่กล้องต้องขึ้นต้นด้วย rtsp://'); if (typeof b.base === 'string' && b.base && !/^http:\/\/[\w.-]+(:\d+)?$/.test(b.base.trim())) throw fail('invalid_argument', 'ที่อยู่ต้องเป็นแบบ http://192.168.1.50:8321'); if (b.lineTo && !/^[UCR][0-9a-f]{32}$/.test(b.lineTo.trim())) throw fail('invalid_argument', 'User ID หรือ Group ID ไม่ถูกต้อง ถ้าไม่แน่ใจให้เว้นว่าง');
@@ -44,18 +48,19 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
     const json = (s, o) => { res.writeHead(s, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(o)); };
     res.setHeader('content-security-policy', CSP); res.setHeader('x-content-type-options', 'nosniff'); res.setHeader('referrer-policy', 'no-referrer');
     try {
-      if (!hostOk(req.headers.host || '')) throw fail('forbidden', 'ที่อยู่ไม่ถูกต้อง', 403); const u = new URL(req.url, 'http://x'), admin = loop(req.socket.remoteAddress), p = u.pathname;
+      if (!hostOk(req.headers.host || '')) throw fail('forbidden', 'ที่อยู่ไม่ถูกต้อง', 403); const u = new URL(req.url, 'http://x'), local = loop(req.socket.remoteAddress), me = local ? null : auth.who(req), w = { local, u: me ? me.u : '', lv: local || (me && me.role === 'admin') ? 2 : me ? 1 : 0 }, p = u.pathname;
       if (p.startsWith('/api/')) {
         const from = req.headers['sec-fetch-site']; if (from && from !== 'same-origin' && from !== 'none') throw fail('forbidden', '', 403);
         if (p === '/api/events') { res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' }); res.write(': \n\n'); clients.add(res); req.on('close', () => clients.delete(res)); return; }
-        if (p === '/api/cam.jpg' && req.method === 'GET') { if (!admin) throw fail('forbidden', '', 403); let f; try { f = await camera.read(); } catch (e) { throw fail('camera', e.message, 503); } res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' }); return res.end(f); }
-        if (p === '/api/report.pdf' && req.method === 'GET') { doc(u); if (!pdf) throw fail('pdf', 'สร้าง PDF ไม่ได้ในเวอร์ชันนี้', 501); let f; try { f = await pdf('report' + u.search); } catch (e) { console.error('pdf', e.message); throw fail('pdf', 'สร้าง PDF ไม่สำเร็จ ลองใหม่อีกครั้ง', 500); } res.writeHead(200, { 'content-type': 'application/pdf', 'cache-control': 'no-store' }); return res.end(f); }
-        const k = req.method + ' ' + p, h = api[k] || (api['ADMIN ' + k] && (admin ? api['ADMIN ' + k] : () => { throw fail('forbidden', 'ตั้งค่าได้ที่คอมเครื่องที่ติดตั้งโปรแกรมเท่านั้น', 403); })); if (!h) throw fail('not_found', '', 404); let b;
-        if (req.method === 'POST') { if (!/^application\/json/.test(req.headers['content-type'] || '') || (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) throw fail('forbidden', '', 403); b = await body(req); if (!b || typeof b !== 'object') throw fail('invalid_argument'); if (!req.headers['x-watch']) state.lastUse = Date.now(); }
-        return json(200, await h(u, admin, b));
+        if (p === '/api/cam.jpg' && req.method === 'GET') { if (w.lv < 2) throw need(w); let f; try { f = await camera.read(); } catch (e) { throw fail('camera', e.message, 503); } res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' }); return res.end(f); }
+        if (p === '/api/report.pdf' && req.method === 'GET') { if (!w.lv) throw need(w); doc(u); if (!pdf) throw fail('pdf', 'สร้าง PDF ไม่ได้ในเวอร์ชันนี้', 501); let f; try { f = await pdf('report' + u.search); } catch (e) { console.error('pdf', e.message); throw fail('pdf', 'สร้าง PDF ไม่สำเร็จ ลองใหม่อีกครั้ง', 500); } res.writeHead(200, { 'content-type': 'application/pdf', 'cache-control': 'no-store' }); return res.end(f); }
+        const k = req.method + ' ' + p, h = api[k] || (api['ADMIN ' + k] && (w.lv > 1 ? api['ADMIN ' + k] : () => { throw need(w); })) || (api['LOCAL ' + k] && (local ? api['LOCAL ' + k] : () => { throw fail('forbidden', 'ทำรายการนี้ได้ที่คอมเครื่องที่ติดตั้งโปรแกรมเท่านั้น', 403); })), io = k === 'POST /api/login' || k === 'POST /api/logout'; if (!h && !io) throw fail('not_found', '', 404); let b;
+        if (req.method === 'POST') { if (!/^application\/json/.test(req.headers['content-type'] || '') || (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) throw fail('forbidden', '', 403); b = await body(req, w.lv > 1 ? 60e6 : 1e5); if (!b || typeof b !== 'object') throw fail('invalid_argument'); if (!req.headers['x-watch']) state.lastUse = Date.now(); }
+        if (io) { const ck = (v, age) => res.setHeader('set-cookie', `sid=${v}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}`); if (p === '/api/login') ck(await auth.login(req.socket.remoteAddress, b.u, b.pass), KEEP / 1000); else { auth.logout(req); ck('', 0); } return json(200, {}); }
+        if (api['ADMIN ' + k] && w.lv < 2) throw need(w); return json(200, await h(u, w, b));
       }
       if (req.method !== 'GET') throw fail('not_found', '', 404); if (p === '/license.txt') { res.writeHead(200, { 'content-type': MIME.txt }); return res.end(license); }
-      if (p === '/report') { const h = doc(u); res.writeHead(200, { 'content-type': MIME.html, 'cache-control': 'no-store' }); return res.end(h); }
+      if (p === '/report') { if (!w.lv) throw need(w); const h = doc(u); res.writeHead(200, { 'content-type': MIME.html, 'cache-control': 'no-store' }); return res.end(h); }
       const f = path.join(WEB, p === '/' ? 'index.html' : path.normalize(p)); if (!f.startsWith(WEB + path.sep)) throw fail('not_found', '', 404); let d; try { d = await fs.promises.readFile(f); } catch { throw fail('not_found', '', 404); }
       res.writeHead(200, { 'content-type': MIME[f.split('.').pop()] || 'application/octet-stream', 'cache-control': 'no-cache' }); res.end(d);
     } catch (e) { if (!e.status) console.error(e.message); if (!res.headersSent) json(e.status || 500, { code: e.code || 'error', th: e.th || undefined }); else res.end(); }

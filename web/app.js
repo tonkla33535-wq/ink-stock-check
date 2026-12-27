@@ -5,7 +5,7 @@ const ST = { has: 'มี', low: 'เหลือน้อย', empty: 'หม�
 const SAMPLE = [['A', 'หมึกรุ่น A', '#0089bd', 2], ['B', 'หมึกรุ่น B', '#cf0a68', 1], ['C', 'หมึกรุ่น C', '#ffd21f', 2], ['D', 'หมึกรุ่น D', '#17181c', 3]];
 const SR = { A: [.08, .1, .38, .32], B: [.54, .1, .38, .32], C: [.08, .56, .38, .32], D: [.54, .56, .38, .32] };
 let db, items = null, conf = null, last = null, draft = {}, cur = '', off = [];
-const me = Math.random().toString(36).slice(2), uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8), sleep = t => new Promise(r => setTimeout(r, t));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8), sleep = t => new Promise(r => setTimeout(r, t));
 const ls = (k, v) => { try { return v === undefined ? localStorage.getItem('ink-' + k) || '' : localStorage.setItem('ink-' + k, v); } catch { return ''; } };
 const when = t => new Date(t).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 let mt; const say = (t, bad) => { clearTimeout(mt); $('msg').replaceChildren(el('p', { className: bad ? 'bad' : '', textContent: t })); mt = setTimeout(() => $('msg').replaceChildren(), bad ? 12000 : 6000); };
@@ -61,25 +61,7 @@ async function aiCount(shot, L, use, ar) { // คืนรายการ { n, p
 const btn = (t, f, c = '') => { const b = el('button', { type: 'button', className: c, textContent: t }); b.onclick = guard(b, f); return b; };
 const chip = i => el('span', { className: 'chip', style: 'background:' + (/^#[0-9a-f]{6}$/i.test(i.color) ? i.color : '#888') });
 
-// บันทึกทีละคนต่อรุ่น: จองเอกสารสั้น ๆ อ่านยอดล่าสุด แล้วเขียนยอดกับประวัติพร้อมกัน
-async function locked(ref, fn) {
-  for (let t = Date.now(); ;) { const r = await ref.acquire({ holder: me, ttlMs: 4000 }); if (r.acquired) break; if (Date.now() - t > 12000) throw E('มีคนกำลังบันทึกรุ่นนี้อยู่ ลองใหม่อีกครั้ง'); await sleep(400 + Math.random() * 400); }
-  const s = await ref.get(); if (!s.exists || !s.data().name) throw E('ไม่พบหมึกรุ่นนี้');
-  return fn(s.data());
-}
-async function move(code, kind, n, person, dept, id) {
-  if (!Number.isInteger(n) || n < (kind === 'count' ? 0 : 1) || n > 9999) throw E('จำนวนไม่ถูกต้อง');
-  if (!person.trim()) throw E('กรุณาใส่ชื่อ'); if (kind === 'out' && !dept.trim()) throw E('กรุณาใส่แผนก');
-  const ref = db.doc('items/' + code);
-  return locked(ref, async it => {
-    let log = [...(it.log || [])]; const old = log.find(x => x.id === id); if (old) return old.b;
-    const d = kind === 'in' ? n : kind === 'out' ? -n : n - it.qty, b = it.qty + d;
-    if (b < 0) throw E(`ในระบบเหลือ ${it.qty} กล่อง เบิก ${n} ไม่ได้ ถ้าของจริงมีมากกว่านี้ให้ตรวจนับก่อน`);
-    if (log.length >= 400) { await db.doc('archive/' + code + '-' + log[0].id).set({ code, log: log.slice(0, 200) }); log = log.slice(200); }
-    log.push({ id, at: Date.now(), k: kind, d, b, p: person.trim().slice(0, 60), dp: kind === 'out' ? dept.trim().slice(0, 60) : '' });
-    await ref.update(kind === 'count' ? { qty: b, log, counted: Date.now() } : { qty: b, log }); return b;
-  });
-}
+const move = async (code, k, n, p, dp, id) => (await Local.call('/api/move', { code, k, n, p, dp, id })).b;
 
 /* ---------- หน้าต่าง ๆ ---------- */
 const V = {};
@@ -87,13 +69,13 @@ let pre = null; const recount = (i, c = '') => { const a = el('a', { className: 
 V.stock = () => {
   const draw = () => {
     const L = list(), M = missing(), k = [el('h1', {}, 'หมึกคงเหลือ')];
-    if (!L.length) k.push(el('p', {}, 'ยังไม่มีรุ่นหมึก เริ่มใช้จริงได้เลย หรือใส่ข้อมูลตัวอย่างเพื่อลองก่อน แล้วลบทีหลังได้'), el('div', { className: 'btns' }, el('a', { className: 'btn', href: '#items' }, 'เพิ่มรุ่นหมึก'), admin() ? btn('ใส่ข้อมูลตัวอย่าง', sample, 'alt') : ''));
+    if (!L.length) k.push(el('p', {}, admin() ? 'ยังไม่มีรุ่นหมึก เริ่มใช้จริงได้เลย หรือใส่ข้อมูลตัวอย่างเพื่อลองก่อน แล้วลบทีหลังได้' : 'ยังไม่มีรุ่นหมึก ผู้ดูแลต้องเพิ่มก่อน'), el('div', { className: 'btns' }, admin() ? el('a', { className: 'btn', href: '#items' }, 'เพิ่มรุ่นหมึก') : '', admin() ? btn('ใส่ข้อมูลตัวอย่าง', sample, 'alt') : ''));
     else k.push(el('p', { className: 'sub' }, last ? `กล้องตรวจล่าสุด ${when(last.at)}: ${last.msg}` : 'แตะรุ่นหมึกเพื่อเบิกหรือรับเข้า'));
     if (offline()) k.push(el('div', { className: 'note miss' }, el('strong', {}, 'กล้องวงจรปิดไม่ได้ตรวจชั้น'), el('p', {}, `ตรวจสำเร็จล่าสุด ${when(Rules.lastOk(wat, last))} ${wat.note || 'ดูว่ากล้องเปิดอยู่และไม่มีอะไรบัง'}`)));
     for (const e of alerts().slice(0, 3)) k.push(el('div', { className: 'note miss' }, el('strong', {}, open_(e).map(c => `${nameOf(c.code)} ${DIR[c.dir]}`).join(', ')), el('p', {}, `กล้องเห็นเมื่อ ${when(e.at)} แต่ไม่พบรายการในระบบ`), el('a', { className: 'btn', href: '#shelf' }, 'ดูภาพ')));
     for (const i of M) k.push(el('div', { className: 'note miss' }, el('strong', {}, i.name + ' ยอดไม่ตรงกัน'), el('p', {}, `ตอนตรวจ ระบบมี ${last.miss[i.code].qty} ชิ้น แต่กล้องเห็น ${last.miss[i.code].n} ชิ้น อาจมีคนลืมกดเบิกหรือรับเข้า`), recount(i, 'btn')));
     if (L.length) k.push(el('div', { className: 'row hd', ariaHidden: 'true' }, el('span'), el('span', {}, 'รายการ'), el('span', { className: 'bar' }, 'ระดับ'), el('span', {}, 'คงเหลือ'), el('span', {}, 'สถานะ')));
-    for (const i of L) { const s = last && last.seen && last.seen[i.code], b = el('i', { style: `width:${Math.min(100, i.qty * 100 / Math.max(i.cap, i.min * 2, 1))}%` }); b.style.background = i.color; k.push(el('a', { className: 'row', href: '#ink-' + i.code }, chip(i), el('span', {}, i.name, el('small', {}, s && sees(i) != null ? (sees(i) ? `กล้องเห็น ${sees(i)} ชิ้น` : 'กล้องเห็นช่องว่าง') : 'กล้องยังไม่ได้ตรวจ')), el('span', { className: 'bar' }, b), el('strong', {}, String(i.qty)), el('span', { className: 'tag' + (i.qty <= i.min ? '' : ' fine') }, i.qty <= i.min ? 'ควรสั่งซื้อ' : 'ปกติ'))); }
+    for (const i of L) { const s = last && last.seen && last.seen[i.code], b = el('i', { style: `width:${Math.min(100, i.qty * 100 / Math.max(i.cap, i.min * 2, 1))}%` }); b.style.background = i.color; k.push(el('a', { className: 'row', href: '#ink-' + i.code }, chip(i), el('span', {}, i.name, !admin() ? null : el('small', {}, s && sees(i) != null ? (sees(i) ? `กล้องเห็น ${sees(i)} ชิ้น` : 'กล้องเห็นช่องว่าง') : 'กล้องยังไม่ได้ตรวจ')), el('span', { className: 'bar' }, b), el('strong', {}, String(i.qty)), el('span', { className: 'tag' + (i.qty <= i.min ? '' : ' fine') }, i.qty <= i.min ? 'ควรสั่งซื้อ' : 'ปกติ'))); }
     view.replaceChildren(...k);
   }; draw(); return draw;
 };
@@ -106,7 +88,7 @@ V.ink = code => {
   const seg = el('fieldset', { className: 'seg' }, el('legend', {}, 'ทำรายการ'), ...Object.entries({ out: 'เบิก', in: 'รับเข้า', count: 'ตรวจนับ' }).map(([k, t]) => { const r = el('input', { type: 'radio', name: 'kind', value: k, checked: k === kind }); r.onchange = () => { kind = k; id = uid(); mode(); }; return el('label', {}, r, el('span', {}, t)); }));
   const st = (t, v, a) => { const b = el('button', { type: 'button', className: 'alt', textContent: t, ariaLabel: a }); b.onclick = () => n.value = Math.max(+n.min, Math.min(9999, (+n.value || 0) + v)); return b; };
   const ok = el('button', { className: 'big', textContent: 'ยืนยัน' }), f = el('form', {}, seg, nl, el('div', { className: 'step' }, st('−', -1, 'ลดจำนวน'), n, st('+', 1, 'เพิ่มจำนวน')), el('label', { htmlFor: 'person' }, 'ชื่อผู้ทำรายการ'), p, dw, ok);
-  f.onsubmit = guard(ok, async () => { const k = kind, b = await move(code, k, +n.value, p.value, d.value, id); if (k === 'count' && from && last && last.at === from && Date.now() - from < 18e5) await learn(code, b).catch(() => { }); ls('person', p.value); ls('dept', d.value); id = uid(); n.value = 1; say(`บันทึก${KD[k]}แล้ว ${i.name} เหลือ ${b} กล่อง`); });
+  f.onsubmit = guard(ok, async () => { const k = kind, b = await move(code, k, +n.value, p.value, d.value, id); if (k === 'count' && from && last && last.at === from && Date.now() - from < 18e5) admin() && await learn(code, b).catch(() => { }); ls('person', p.value); ls('dept', d.value); id = uid(); n.value = 1; say(`บันทึก${KD[k]}แล้ว ${i.name} เหลือ ${b} กล่อง`); });
   const from = draft.from; draft = {}; mode();
   const hero = el('div', { className: 'hero' }, el('h1', {}, i.name), el('div', {}, 'คงเหลือ ', q, ' กล่อง')); hero.style.borderColor = i.color;
   view.replaceChildren(el('div', { className: 'narrow' }, hero, f)); return () => { if (items[code]) q.textContent = items[code].qty; };
@@ -358,7 +340,14 @@ V.shelf = () => {
   view.replaceChildren(el('h1', {}, 'กล้องตรวจชั้นวาง'), el('p', { className: 'sub' }, 'กล้องใช้ตรวจทานกับยอดในระบบ และไม่แก้ยอดให้เอง ทุกคนที่เปิดหน้านี้ในวงเน็ตเดียวกันจะเห็นภาพผลตรวจล่าสุด'), el('div', { className: 'two' }, src, el('div', {}, res, evs)), slots); draw(); return draw;
 };
 
-/* ---------- ตั้งค่า เฉพาะคอมเครื่องที่ติดตั้ง ---------- */
+/* ---------- เข้าสู่ระบบหลังบ้าน จากมือถือหรือเครื่องอื่น ---------- */
+const NEED = { history: 1, shelf: 2, labels: 2, items: 2, settings: 2 }, level = () => admin() ? 2 : Local.info.view ? 1 : 0;
+V.login = () => {
+  const u = el('input', { id: 'lu', autocomplete: 'username', required: true, autocapitalize: 'none' }), p = el('input', { id: 'lp', type: 'password', autocomplete: 'current-password', required: true }), ok = el('button', { className: 'big', textContent: 'เข้าสู่ระบบ' }), f = el('form', {}, el('label', { htmlFor: 'lu' }, 'ชื่อผู้ใช้'), u, el('label', { htmlFor: 'lp' }, 'รหัสผ่าน'), p, ok);
+  f.onsubmit = guard(ok, async () => { await Local.call('/api/login', { u: u.value, pass: p.value }); if (location.hash === '#login') history.replaceState(null, '', '#history'); location.reload(); });
+  view.replaceChildren(el('div', { className: 'narrow' }, el('h1', {}, level() ? 'บัญชีนี้ดูหน้านี้ไม่ได้' : 'เข้าสู่ระบบหลังบ้าน'), el('p', { className: 'sub' }, level() ? 'เข้าด้วยบัญชีผู้ดูแลเพื่อดูหน้านี้' : 'สำหรับดูประวัติ รายงาน และตั้งค่า การเบิกและรับเข้าไม่ต้องเข้าสู่ระบบ'), f, el('p', { className: 'sub' }, 'ยังไม่มีบัญชีหรือลืมรหัส ให้ผู้ดูแลตั้งที่คอมเครื่องที่ติดตั้งโปรแกรม หน้าตั้งค่า หัวข้อบัญชีเข้าหลังบ้าน'), el('a', { href: '#stock' }, 'กลับไปหน้าคงเหลือ'))); return () => { };
+};
+/* ---------- ตั้งค่า ---------- */
 const BR = {
   hikvision: ['Hikvision / HiLook', 'ใช้ชื่อผู้ใช้ (มักเป็น admin) และรหัสผ่านที่ใช้เข้ากล้องหรือเครื่องบันทึก'], dahua: ['Dahua', 'ใช้ชื่อผู้ใช้ (มักเป็น admin) และรหัสผ่านที่ใช้เข้ากล้องหรือเครื่องบันทึก'],
   ezviz: ['EZVIZ', 'ชื่อผู้ใช้คือ admin รหัสผ่านคือ Verification Code 6 ตัวบนสติกเกอร์ที่ตัวกล้อง และอาจต้องเปิด RTSP ในแอป EZVIZ ก่อน บางรุ่นไม่รองรับ'], imou: ['Imou', 'ชื่อผู้ใช้คือ admin รหัสผ่านคือ Safety Code บนสติกเกอร์ที่ตัวกล้อง หรือรหัสที่ตั้งในแอป Imou'],
@@ -367,7 +356,6 @@ const BR = {
 };
 const ASK = 'เรียน ฝ่าย IT / ช่างกล้อง\nขอข้อมูลเพื่อต่อกล้องวงจรปิดที่ส่องชั้นวางหมึกเข้ากับโปรแกรมตรวจสต็อก (ดูภาพอย่างเดียว ใช้ในวงเน็ตภายใน)\n1. ยี่ห้อและรุ่นของกล้องหรือเครื่องบันทึก\n2. IP ของกล้องหรือเครื่องบันทึก และเลขช่องของกล้องตัวนี้\n3. ชื่อผู้ใช้และรหัสผ่านแบบดูภาพอย่างเดียว และเปิดใช้ RTSP (พอร์ต 554)\n4. ขอตั้ง IP ของคอมที่ติดตั้งโปรแกรมให้คงที่ และอนุญาตพอร์ต 8321 ใน Windows Firewall เฉพาะเครือข่ายภายใน';
 V.settings = () => {
-  if (!admin()) { view.replaceChildren(el('h1', {}, 'ตั้งค่า'), el('p', {}, 'ตั้งค่าได้ที่คอมเครื่องที่ติดตั้งโปรแกรมเท่านั้น')); return () => { }; }
   let S, shot = null, found = null; const opened = new Set(), f = { brand: 'other', host: '', user: 'admin', ch: '1' }, P = (t, c = '') => el('p', { className: c }, t), val = i => $(i).value.trim();
   const save = async (b, t = 'บันทึกแล้ว') => { S = await Local.call('/api/settings', b); await Local.load(); paint(); say(t); };
   const inp = (id, t, p = {}, h) => el('div', {}, el('label', { htmlFor: id }, t), h ? el('small', {}, h) : null, el('input', { id, autocomplete: 'off', ...p })), link = (t, u) => el('a', { href: u, target: '_blank', rel: 'noopener' }, t), clear = (k, t) => S.has[k] ? btn(t, () => { if (k === 'rtsp') shot = null; return save({ [k]: '' }, 'ลบแล้ว'); }, 'alt') : null;
@@ -395,6 +383,13 @@ V.settings = () => {
         P('อย่าส่งโทเคนนี้ให้คนอื่น เพราะใช้ส่งข้อความในชื่อ OA ของคุณได้', 'sub'), form(ok, async () => { S = await Local.call('/api/line-connect', { line: val('line') }); opened.delete('lhow'); paint(); say('เชื่อม LINE แล้ว สแกน QR เพื่อเพิ่มเพื่อน แล้วกดส่งข้อความทดสอบ'); }, inp('line', 'Channel access token', { type: 'password' }), row(ok))),
       S.has.line ? more('lto', 'ส่งเฉพาะบางคนหรือกลุ่ม (ไม่จำเป็น)', P('ปกติเว้นว่าง โปรแกรมจะส่งถึงทุกคนที่เป็นเพื่อนกับ OA ค่า Your user ID ของคุณอยู่ใน LINE Developers Console แท็บ Basic settings'), form(to, () => save({ lineTo: val('lineTo') }), inp('lineTo', 'User ID หรือ Group ID', { value: S.lineTo }), row(to))) : '');
   };
+  const users = () => {
+    if (!Local.info.local) return sec('users', 'บัญชีเข้าหลังบ้าน', `${S.users.length} บัญชี`, S.users.length, 'เข้าหลังบ้านจากมือถือหรือเครื่องอื่น', P('เพิ่ม ลบ หรือเปลี่ยนรหัสบัญชีได้ที่คอมเครื่องที่ติดตั้งโปรแกรมเท่านั้น'));
+    const ok = go('บันทึกบัญชี'), role = el('select', { id: 'u-role' }, el('option', { value: 'view' }, 'ดูอย่างเดียว: ประวัติและรายงาน'), el('option', { value: 'admin' }, 'ผู้ดูแล: ทำได้ทุกอย่างรวมถึงตั้งค่า')), put = async (b, t) => { S = await Local.call('/api/users', b); paint(); say(t); };
+    return sec('users', 'บัญชีเข้าหลังบ้าน', S.users.length ? `${S.users.length} บัญชี` : 'ยังไม่มี', S.users.length, 'ให้เข้าหลังบ้านจากมือถือหรือเครื่องอื่นได้ด้วยการล็อกอิน', P(`คนเบิกใช้ได้เลยโดยไม่ต้องล็อกอิน ส่วนประวัติ รายงาน กล้อง และตั้งค่า เปิด ${S.base || S.autoBase} แล้วกดเข้าสู่ระบบ ใช้ได้เฉพาะในวงเน็ตเดียวกัน`),
+      ...S.users.map(x => el('div', { className: 'it' }, el('span', { className: 'chip', hidden: true }), el('span', {}, x.u, el('small', {}, x.role === 'admin' ? 'ผู้ดูแล' : 'ดูอย่างเดียว')), btn('ลบบัญชี', () => put({ u: x.u, del: true }, `ลบบัญชี ${x.u} แล้ว`), 'alt'))),
+      form(ok, () => put({ u: val('u-name'), pass: $('u-pass').value, role: role.value }, 'บันทึกบัญชีแล้ว'), inp('u-name', 'ชื่อผู้ใช้', { maxLength: 30, required: true }, 'ใส่ชื่อเดิมเพื่อเปลี่ยนรหัสผ่านหรือสิทธิ์'), inp('u-pass', 'รหัสผ่าน', { type: 'password', autocomplete: 'new-password', minLength: 8, required: true }, 'อย่างน้อย 8 ตัว และอย่าใช้รหัสเดียวกับบัญชีอื่น'), el('label', { htmlFor: 'u-role' }, 'สิทธิ์'), role, row(ok)));
+  };
   const paint = () => {
     const y = scrollY, u = S.update, lt = el('pre', { className: 'lic' }), lic = more('lic', 'สิทธิ์การใช้งาน', lt), text = async () => { if (lic.open && !lt.textContent) lt.textContent = await (await fetch('/license.txt')).text(); }; lic.addEventListener('toggle', text);
     const file = el('input', { type: 'file', accept: '.json', hidden: true, id: 'imp' }); let wait = null; const yes = btn('แทนที่ข้อมูลเดิม', async () => { const r = await Local.call('/api/import', wait); say(`นำเข้าแล้ว ${r.n} รุ่น`); location.hash = 'stock'; }); yes.hidden = true;
@@ -403,7 +398,7 @@ V.settings = () => {
     view.replaceChildren(el('h1', {}, 'ตั้งค่า'), P('เบิก รับเข้า พิมพ์ QR และออกรายงานใช้ได้เลยโดยไม่ต้องตั้งค่าอะไร ส่วนด้านล่างทำเพิ่มเมื่อพร้อม กดแต่ละหัวข้อเพื่อดูว่าต้องใช้อะไรและเอามาจากไหน'),
       el('h2', {}, 'การเชื่อมต่อ'), cam(), line(),
       sec('ai', 'นับด้วย Claude', S.has.claude ? 'ใส่ key แล้ว' : 'ไม่ใช้', S.has.claude, 'ไม่จำเป็น มีค่าใช้จ่าย การตรวจแบบเร็วใช้ได้ฟรีอยู่แล้ว', P('ช่วยนับจำนวนจากรูปได้ละเอียดขึ้น คิดเงินตามการใช้งานแยกจากแพ็กเกจ Claude และรูปช่องจะถูกส่งไปที่ Claude เมื่อกดนับ'), ol(['เปิด ', link('Claude Console', 'https://platform.claude.com/'), ' สมัครและเติมเงิน'], 'ไปที่ API keys กดสร้าง key แล้วคัดลอกมาวางด้านล่าง'), form(a, async () => { if (!val('claude')) throw E('ใส่ API key ก่อน'); await save({ claude: val('claude') }); }, inp('claude', 'Claude API key', { type: 'password', placeholder: S.has.claude ? 'บันทึกไว้แล้ว ใส่ใหม่เมื่อต้องการเปลี่ยน' : '' }), row(a, clear('claude', 'ลบ key')))),
-      el('h2', {}, 'หน่วยงานและเครื่องนี้'),
+      el('h2', {}, 'หน่วยงานและเครื่องนี้'), users(),
       sec('org', 'ชื่อหน่วยงานบนรายงาน', S.org ? 'ตั้งแล้ว' : 'ยังไม่ได้ตั้ง', S.org, S.org || 'พิมพ์เองได้ แสดงที่หัวรายงาน PDF', form(o, () => save({ org: val('org') }), inp('org', 'ชื่อหน่วยงานหรือแผนก', { value: S.org, maxLength: 200 }), row(o))),
       sec('base', 'ที่อยู่สำหรับมือถือและ QR', S.base ? 'กำหนดเอง' : 'อัตโนมัติ', 1, S.base || S.autoBase, P('มือถือที่ต่อ Wi-Fi วงเดียวกับคอมเปิดที่อยู่นี้ได้: ' + (S.base || S.autoBase)), P('โปรแกรมหาให้เอง ก่อนพิมพ์ป้าย QR ควรให้ฝ่าย IT ตั้ง IP ของคอมให้คงที่ เพราะถ้าเลขนี้เปลี่ยนต้องพิมพ์ป้ายใหม่'), form(b, () => save({ base: val('base') }), inp('base', 'กำหนดที่อยู่เอง (ปกติเว้นว่าง)', { value: S.base, placeholder: S.autoBase }), row(b))),
       sec('upd', 'อัปเดตโปรแกรม', S.autoUpdate ? 'อัตโนมัติ' : 'ปิดอยู่', S.autoUpdate, `เวอร์ชัน ${S.version}` + (u && u.msg ? ` ${u.msg}` : ''), u ? '' : P('ยังไม่ได้เชื่อมกับ GitHub'), el('label', { className: 'ck', htmlFor: 'autoup' }, auto, ' อัปเดตอัตโนมัติ (ปิดไว้ถ้าต้องการกลับไปใช้เวอร์ชันเก่า)'), u ? row(btn('ตรวจอัปเดตตอนนี้', async () => { S.update = await Local.call('/api/update', {}); paint(); }, 'alt')) : ''),
@@ -415,20 +410,20 @@ V.settings = () => {
 
 let upd = null;
 function show() {
-  if (!items) return; const h = location.hash.slice(1), code = h.startsWith('ink-') ? h.slice(4) : null, v = code ? 'ink' : V[h] && h !== 'ink' ? h : 'stock';
-  if (cur === 'shelf' && v !== 'shelf') stopCam(); if (cur !== v) cam.quad = cam.counts = null; cur = v; document.querySelectorAll('nav a').forEach(a => a.hash === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')); upd = V[v](code); badge(); scrollTo(0, 0);
+  if (!items) return; const h = location.hash.slice(1), code = h.startsWith('ink-') ? h.slice(4) : null, go = code ? 'ink' : V[h] && h !== 'ink' ? h : 'stock', v = (NEED[go] || 0) > level() || (go === 'login' && !level()) ? 'login' : go === 'login' ? 'stock' : go;
+  if (cur === 'shelf' && v !== 'shelf') stopCam(); if (cur !== v) cam.quad = cam.counts = null; cur = v; document.querySelectorAll('nav a').forEach(a => a.hash === '#' + (v === 'login' && go !== 'login' ? go : v) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')); upd = V[v](code); badge(); scrollTo(0, 0);
 }
 const badge = () => { const n = missing().length + alerts().length; $('na').hidden = !n; $('na').textContent = n; };
 const refresh = () => { if (!items) return; if (!cur) show(); else { upd && upd(); badge(); } };
 addEventListener('hashchange', () => { draft = pre || {}; pre = null; show(); }); addEventListener('pagehide', stopCam);
 async function start() {
   for (; ;) { try { await Local.load(); break; } catch (e) { say(why(e), 1); await sleep(3000); } }
-  db = await claude.use('db'); $('nset').hidden = !admin();
+  db = await claude.use('db'); document.querySelectorAll('nav a').forEach(a => a.hidden = a.hash === '#login' ? level() > 0 : (NEED[a.hash.slice(1)] || 0) > level()); $('out').hidden = !Local.info.user; $('out').title = Local.info.user; $('out').onclick = async () => { try { await Local.call('/api/logout', {}); } finally { location.hash = 'stock'; location.reload(); } };
   const t = setTimeout(() => say('ยังเชื่อมต่อข้อมูลไม่ได้ กำลังลองต่อ', 1), 10000), dead = e => { clearTimeout(t); say(why(e), 1); }; let gotI, gotS;
   const go = () => { if (!gotI || !gotS) return; const first = !cur; if (first && Local.watch) location.hash = 'shelf'; refresh(); if (first && Local.watch && wat) watcher(); };
   db.collection('items').onSnapshot(s => { if (!s.metadata.fromCache) clearTimeout(t); else if (s.empty) return; items = Object.fromEntries(s.docs.filter(d => d.data().name).map(d => [d.id, { ...d.data(), code: d.id }])); gotI = 1; go(); }, dead);
-  db.collection('events').onSnapshot(s => { events = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(e => Array.isArray(e.ch)); if (cur) refresh(); }, () => { }); setInterval(() => { if (!cur) return; badge(); if (cur === 'stock' || cur === 'shelf') refresh(); }, 60000);
-  db.collection('shelf').onSnapshot(s => { if (s.metadata.fromCache && s.empty) return; const m = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); conf = m.config || null; last = m.last || null; base0 = m.base || null; wat = m.watch || null; gotS = 1; go(); }, dead);
+  if (!admin()) gotS = 1; else db.collection('events').onSnapshot(s => { events = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(e => Array.isArray(e.ch)); if (cur) refresh(); }, () => { }); if (admin()) setInterval(() => { if (!cur) return; badge(); if (cur === 'stock' || cur === 'shelf') refresh(); }, 60000);
+  if (admin()) db.collection('shelf').onSnapshot(s => { if (s.metadata.fromCache && s.empty) return; const m = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); conf = m.config || null; last = m.last || null; base0 = m.base || null; wat = m.watch || null; gotS = 1; go(); }, dead);
 }
 start();
 }

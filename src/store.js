@@ -18,6 +18,14 @@ class Store extends EventEmitter {
   update(p, d) { const o = this.get(p); if (!o) throw fail('not_found', 'ไม่พบข้อมูลนี้ อาจถูกลบไปแล้ว', 404); this.set(p, { ...o, ...d }); }
   delete(p) { this.q.del.run(this.check(p)); this.emit('change', p.split('/')[0], p); }
   col(c) { return Object.fromEntries(this.q.col.all(c + '/', c + '0').map(r => [r.path.slice(c.length + 1), JSON.parse(r.data)])); }
+  // เบิก รับเข้า ตรวจนับ: อ่านและเขียนในจังหวะเดียว จึงไม่มียอดทับกัน id ซ้ำคืนผลเดิม
+  move({ code, k, n, p, dp, id }) {
+    const T = v => typeof v === 'string' ? v.trim().slice(0, 60) : ''; p = T(p); dp = k === 'out' ? T(dp) : ''; if (!['in', 'out', 'count'].includes(k) || !/^[a-z0-9]{6,40}$/.test(String(id))) throw fail('invalid_argument'); if (!Number.isInteger(n) || n < (k === 'count' ? 0 : 1) || n > 9999) throw fail('invalid_argument', 'จำนวนไม่ถูกต้อง'); if (!p) throw fail('invalid_argument', 'กรุณาใส่ชื่อ'); if (k === 'out' && !dp) throw fail('invalid_argument', 'กรุณาใส่แผนก');
+    const it = this.get('items/' + code); if (!it) throw fail('not_found', 'ไม่พบหมึกรุ่นนี้', 404); let log = it.log; const old = log.find(x => x.id === id); if (old) return old.b;
+    const d = k === 'in' ? n : k === 'out' ? -n : n - it.qty, b = it.qty + d, at = Date.now(); if (b < 0) throw fail('short', `ในระบบเหลือ ${it.qty} กล่อง เบิก ${n} ไม่ได้ ถ้าของจริงมีมากกว่านี้ให้ตรวจนับก่อน`, 409);
+    if (log.length >= 400) { this.set('archive/' + code + '-' + log[0].id, { code, log: log.slice(0, 200) }); log = log.slice(200); }
+    this.update('items/' + code, { qty: b, log: [...log, { id, at, k, d, b, p, dp }], ...(k === 'count' ? { counted: at } : {}) }); return b;
+  }
   acquire(p, holder, ttl) { const n = Date.now(), l = this.leases.get(p); if (l && l.holder !== holder && l.until > n) return false; this.leases.set(p, { holder, until: n + Math.min(10000, Math.max(0, +ttl || 0)) }); return true; }
   kv(k, v) { if (v === undefined) { const r = this.q.kg.get(k); return r ? JSON.parse(r.v) : null; } this.q.kp.run(k, JSON.stringify(v)); }
   dump() { return { app: 'stock-check', v: 1, at: new Date().toISOString(), docs: Object.fromEntries(this.db.prepare('SELECT path,data FROM docs').all().map(r => [r.path, JSON.parse(r.data)])) }; }

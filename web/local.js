@@ -3,7 +3,7 @@
   const watch = new URLSearchParams(location.search).has('watch');
   const call = async (path, body) => {
     let r; try { r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', ...(watch ? { 'x-watch': '1' } : {}) }, body: JSON.stringify(body) }); } catch { throw { code: 'offline', th: 'ติดต่อโปรแกรมบนคอมไม่ได้ ดูว่าคอมยังเปิดและมือถืออยู่วงเน็ตเดียวกัน' }; }
-    const j = await r.json().catch(() => ({})); if (!r.ok) throw { code: j.code || 'error', th: j.th }; return j;
+    const j = await r.json().catch(() => ({})); if (!r.ok) { if (j.code === 'login' && Local.info && Local.info.user) location.reload(); throw { code: j.code || 'error', th: j.th }; } return j;
   };
   const snap = (id, d) => ({ id, exists: d != null, data: () => d == null ? undefined : structuredClone(d), metadata: { fromCache: false } });
   const op = (o, path, x) => call('/api/db', { op: o, path, ...x });
