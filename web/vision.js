@@ -117,6 +117,14 @@ const Vision = (() => {
   }
   // unit = พื้นที่ต่อหนึ่งชิ้นที่จำไว้ (ใช้ได้แม้ซ้อนหลายชั้น) ถ้ายังไม่มีเดาจากความกว้าง
   function estimate(fill, cap, area, unit) { let n = unit > .003 && area != null ? Math.round(area / unit) : Math.min(cap, Math.round(fill * cap)); if (!n && fill > .08) n = 1; return [n, !n ? 'empty' : fill < .45 && n < cap ? 'low' : 'has']; }
+  /* วางจุดนับ n จุดให้กระจายตามก้อนของที่เห็นในช่อง (ค่าประมาณ ใช้ช่วยดู) คืน [x,y,...] เป็นสัดส่วนของภาพชั้น */
+  function spots(ch, w, h, r, n) {
+    if (!(n > 0)) return []; const P = [], a = Math.round(r[0] * w), b = Math.round(r[1] * h), c = Math.min(w, Math.round((r[0] + r[2]) * w)), d = Math.min(h, Math.round((r[1] + r[3]) * h));
+    if (ch) for (let x = a; x < c; x += 2) for (let y = b; y < d; y += 2) if (ch[y * w + x]) P.push([x, y]);
+    let C = Array.from({ length: n }, (_, i) => P.length >= n * 4 ? P[Math.floor((i + .5) * P.length / n)] : [a + (c - a) * (i + .5) / n, b + (d - b) * .7]);
+    if (P.length >= n * 4) for (let t = 0; t < 12; t++) { const S = C.map(() => [0, 0, 0]); for (const p of P) { let k = 0, m = Infinity; C.forEach((q, i) => { const e = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2; if (e < m) { m = e; k = i; } }); S[k][0] += p[0]; S[k][1] += p[1]; S[k][2]++; } C = C.map((q, i) => S[i][2] ? [S[i][0] / S[i][2], S[i][1] / S[i][2]] : q); }
+    return C.sort((p, q) => p[0] - q[0]).flatMap(p => [+(p[0] / w).toFixed(3), +(p[1] / h).toFixed(3)]);
+  }
   /* หาชั้นในภาพใหม่: เริ่มจากมุมเดิม ถ้าไม่เจอลองกรอบอื่นตามสัดส่วนชั้น คืน null เมื่อไม่มั่นใจ */
   const MIN = .5;
   function locate(cv, ref, quad) {
@@ -126,5 +134,5 @@ const Vision = (() => {
     return best && best.score >= MIN ? { img: rectify(cv, best.q, ref.height, best.H), score: best.score, q: best.q, H: best.H } : null;
   }
   function moved(a, b) { const s = mk(160, 120), c = s.getContext('2d', { willReadFrequently: true }), g = i => { c.drawImage(i, 0, 0, 160, 120); return c.getImageData(0, 0, 160, 120).data; }, p = g(a), q = g(b); let n = 0; for (let i = 0; i < p.length; i += 4) if (Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2])) > 35) n++; return n / 19200 > .02; }
-  return { VW, mk, convex, aspect, rectify, slot, align, locate, analyse, estimate, moved };
+  return { VW, mk, convex, aspect, rectify, slot, align, locate, analyse, estimate, spots, moved };
 })();
