@@ -7,6 +7,8 @@
   const missing = (last, items) => last && last.miss ? Object.values(items).filter(i => last.miss[i.code] && last.miss[i.code].streak >= 2 && !(i.counted > last.at)) : [];
   const lastOk = (w, last) => Math.max(w.since || 0, last && last.auto ? last.at : 0);
   const offline = (w, last, now) => !!(w && w.on) && now - lastOk(w, last) > (w.every * 3 + 5) * 60000;
-  const R = { GRACE, DIR, logged, open, missing, offline, lastOk };
+  /* ความเคลื่อนไหวหน้าชั้น: n = สัดส่วนภาพที่เปลี่ยนจากวินาทีก่อน คืน true ครั้งเดียวเมื่อเคยขยับแล้วนิ่งครบ 3 วินาที */
+  const motion = (s, n, t) => { if (n > (s.hot ? .012 : .03)) { s.hot = true; s.at = t; return false; } if (!s.hot || t - s.at < 3000) return false; s.hot = false; return true; };
+  const R = { GRACE, DIR, logged, open, missing, offline, lastOk, motion };
   if (typeof module === 'object') module.exports = R; else g.Rules = R;
 })(this);

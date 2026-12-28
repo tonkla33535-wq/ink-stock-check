@@ -177,7 +177,7 @@ function sim(n) {
 
 /* ---------- กล้อง ---------- */
 const cam = { stream: null, video: null, src: null, live: false, timer: 0, tick: 0, auto: false, quad: null, counts: null };
-function stopCam() { clearTimeout(cam.timer); clearInterval(cam.tick); clearInterval(cam.look); if (cam.stream) cam.stream.getTracks().forEach(t => t.stop()); cam.gone = true; Object.assign(cam, { stream: null, live: false, kind: '', auto: false, base: null, pend: null, best: null, still: null }); if (cam.lock) { cam.lock.release().catch(() => { }); cam.lock = null; } }
+function stopCam() { clearTimeout(cam.timer); clearInterval(cam.tick); clearInterval(cam.look); if (cam.stream) cam.stream.getTracks().forEach(t => t.stop()); cam.gone = true; Object.assign(cam, { stream: null, live: false, kind: '', auto: false, base: null, pend: null, best: null, still: null, prev: null, move: null, wake: false }); if (cam.lock) { cam.lock.release().catch(() => { }); cam.lock = null; } }
 const loadImg = u => new Promise((r, j) => { const i = new Image; i.onload = () => r(i); i.onerror = () => j(E('เปิดรูปนี้ไม่ได้ ใช้ไฟล์ JPG หรือ PNG')); i.src = u; });
 const copy = s => { const c = Vision.mk(s.width, s.height); c.getContext('2d').drawImage(s, 0, 0); return c; };
 let checking = false;
@@ -189,7 +189,7 @@ async function check(manual, ai, strict) { // คืน true เมื่อค�
     let ok = true; if (cam.live) { if (cam.fresh) await cam.fresh(); cam.draw(); shot = copy(cam.src); await sleep(1200); if (cam.fresh) await cam.fresh(); cam.draw(); const b = copy(cam.src); ok = !Vision.moved(shot, b); shot = b; }
     const ri = await loadImg(conf.ref), ref = Vision.mk(Vision.VW, conf.h); ref.getContext('2d').drawImage(ri, 0, 0, Vision.VW, conf.h);
     if (manual) { say('กำลังหาตำแหน่งชั้น รอสักครู่'); await sleep(60); }
-    const L = conf.sim ? { img: Vision.rectify(shot, quad, conf.h) } : ok && Vision.locate(shot, ref, quad), again = t => { if (manual || strict) throw E(t); if (cam.note) cam.note.textContent = t + ' จะลองใหม่ใน 1 นาที'; return true; };
+    const L = conf.sim ? { img: Vision.rectify(shot, quad, conf.h) } : ok && Vision.locate(shot, ref, quad), again = t => { if (manual || strict) throw E(t); if (cam.note) cam.note.textContent = t; return true; };
     if (!L) return again(ok ? 'หาชั้นในภาพไม่เจอ ถ่ายให้เห็นชั้นเต็มเหมือนรูปตั้งต้น ไม่มีคนบัง และแสงพอ ถ้าจัดชั้นใหม่ให้ถ่ายรูปตั้งต้นใหม่' : 'ภาพยังเคลื่อนไหวอยู่');
     const now = L.img, r = Vision.analyse(now, ref, use.map(i => i.rect)); if (!ai && !conf.full && !r.ok) return again('ภาพต่างจากรูปตั้งต้นมากเกินไป อาจมีคนบังหรือแสงไม่พอ');
     const seen = {}, miss = {}, vis = use.filter((_, k) => r.seen[k] >= .9), hid = use.filter(i => !vis.includes(i)).map(i => i.name); let bad = 0, wait = 0;
@@ -211,7 +211,7 @@ const baseSig = () => conf.h + ':' + conf.ref.length + ':' + conf.ref.slice(-48)
 async function watch(now, r, use, vis, hid, again) {
   const t = Date.now(), sig = baseSig(); let B = cam.base;
   if (!B || B.sig !== sig) { B = null; if (base0 && base0.sig === sig) try { const i = await loadImg(base0.img), c = Vision.mk(now.width, now.height); c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); B = { sig, at: base0.at, img: c }; } catch { } }
-  const settle = async save => { cam.base = { sig, at: t, img: now }; cam.pend = null; cam.best = null; cam.still = null; if (save) await db.doc('shelf/base').set({ sig, at: t, img: jpg(now, .85) }); };
+  const settle = async save => { cam.base = { sig, at: t, img: now }; cam.pend = null; if (save || !cam.best || t - cam.best.t > 12e4) cam.best = null; cam.still = null; if (save) await db.doc('shelf/base').set({ sig, at: t, img: jpg(now, .85) }); };
   let ch = [];
   if (B) {
     const d = Vision.analyse(now, B.img, use.map(i => i.rect)); if (!d.ok) return again('ภาพเปลี่ยนไปทั้งชั้น อาจมีคนบังหรือแสงเปลี่ยน');
@@ -234,16 +234,23 @@ async function watch(now, r, use, vis, hid, again) {
 function peek() {
   if (!cam.auto || !cam.who || !cam.src) return; const c = Vision.mk(80, 60), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(cam.src, 0, 0, 80, 60); const d = x.getImageData(0, 0, 80, 60).data; if (!cam.still) { cam.still = d; return; }
   let n = 0; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - cam.still[i]) + Math.abs(d[i + 1] - cam.still[i + 1]) + Math.abs(d[i + 2] - cam.still[i + 2]) > 75) n++; n /= 4800;
-  if (n > .1 && (!cam.best || n > cam.best.n)) { const w = 640, o = Vision.mk(w, Math.round(w * cam.src.height / cam.src.width)); o.getContext('2d').drawImage(cam.src, 0, 0, o.width, o.height); cam.best = { n, img: jpg(o) }; }
+  if (n > .1 && (!cam.best || n > cam.best.n)) { const w = 640, o = Vision.mk(w, Math.round(w * cam.src.height / cam.src.width)); o.getContext('2d').drawImage(cam.src, 0, 0, o.width, o.height); cam.best = { n, t: Date.now(), img: jpg(o) }; }
+}
+// ดูความเคลื่อนไหวเฉพาะบริเวณชั้นทุกวินาที พอมีคนมาแล้วภาพนิ่ง ให้ปลุกการตรวจทันที
+function motion() {
+  if (!cam.auto || !cam.src || !conf || !conf.quad) return; const w = cam.src.width, h = cam.src.height, [X, Y] = [0, 1].map(k => conf.quad.map(p => p[k])), x0 = Math.max(0, Math.min(...X) - .04), y0 = Math.max(0, Math.min(...Y) - .04), x1 = Math.min(1, Math.max(...X) + .04), y1 = Math.min(1, Math.max(...Y) + .04);
+  const c = cam.eye = cam.eye || Vision.mk(80, 60), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(cam.src, x0 * w, y0 * h, (x1 - x0) * w, (y1 - y0) * h, 0, 0, 80, 60); const d = x.getImageData(0, 0, 80, 60).data, o = cam.prev; cam.prev = d; if (!o) return;
+  let n = 0; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - o[i]) + Math.abs(d[i + 1] - o[i + 1]) + Math.abs(d[i + 2] - o[i + 2]) > 60) n++; if (Rules.motion(cam.move = cam.move || {}, n / 4800, Date.now())) cam.wake = true;
 }
 /* หน้าต่างซ่อนของโปรแกรม: เปิดกล้องและตรวจตามรอบเอง ต่อใหม่เองเมื่อกล้องหลุด */
 async function watcher() {
   const tell = async note => { if (wat && wat.note !== note) await db.doc('shelf/watch').update({ note }).catch(() => { }); };
   for (; ;) {
     let ms = 60000; try {
-      if (!conf || !conf.ref || conf.sim || !list().some(i => i.rect)) throw E('ยังไม่ได้ตั้งรูปตั้งต้นหรือตีกรอบช่อง'); if (!cam.live) await cam.open(wat.src); if (!cam.live) throw E('เปิดกล้องไม่ได้');
-      cam.auto = true; cam.every = wat.every; cam.who = !!wat.who; cam.note.textContent = ''; const soon = await check(false); await tell(soon ? cam.note.textContent : ''); if (!soon) ms = wat.every * 60000;
-    } catch (e) { stopCam(); await tell(why(e)); } await sleep(ms);
+      if (!conf || !conf.ref || conf.sim || !list().some(i => i.rect)) throw E('ยังไม่ได้ตั้งรูปตั้งต้นหรือตีกรอบช่อง'); for (let k = 0; k < 3 && !cam.live; k++) { if (k) await sleep(1500); await cam.open(wat.src); } if (!cam.live) throw E('เปิดกล้องไม่ได้');
+      cam.auto = true; cam.every = wat.every; cam.who = !!wat.who; cam.note.textContent = ''; cam.wake = false; const soon = await check(false); await tell(soon ? cam.note.textContent : ''); ms = !soon ? wat.every * 60000 : cam.pend ? 10000 : 60000;
+    } catch (e) { stopCam(); await tell(why(e)); }
+    for (const t = Date.now(); Date.now() - t < ms && !(cam.wake && Date.now() - t > 5000);) await sleep(500);
   }
 }
 
@@ -294,7 +301,7 @@ V.shelf = () => {
     const who = el('input', { type: 'checkbox', id: 'who', checked: !!(wat && wat.who) }), change = async v => { if (wat && wat.on) { await db.doc('shelf/watch').update(v); say('บันทึกแล้ว'); } }; if (wat) every.value = wat.every; every.onchange = guard(every, () => change({ every: +every.value })); who.onchange = guard(who, () => change({ who: who.checked }));
     const wst = el('p', { className: 'sub' }); cam.paint = () => { const on = !!(wat && wat.on); autoB.textContent = on ? 'หยุดเฝ้า' : 'เริ่มเฝ้าชั้น'; wst.textContent = !on ? 'ตอนนี้ไม่ได้เฝ้าอยู่' : wat.note ? wat.note + ' โปรแกรมจะลองใหม่เอง' : last && last.auto && last.at > wat.since ? `กำลังเฝ้าอยู่ ตรวจล่าสุด ${when(last.at)}` : 'กำลังเริ่มเฝ้า รอผลรอบแรกสักครู่'; liveBox.hidden = !admin() || !(cam.live || on); drawPad(); };
     const pick = el('select', { id: 'pick' }), pickBox = el('div', { hidden: true }, el('label', { htmlFor: 'pick' }, 'เลือกกล้องของคอม'), pick); pick.onchange = guard(pick, async () => { ls('cam', pick.selectedOptions[0].textContent); await openCam(pick.value); });
-    const liveBox = el('div', { hidden: true }, el('h3', {}, 'เฝ้าชั้นอัตโนมัติ'), el('p', {}, 'เมื่อของในช่องเปลี่ยนโดยไม่มีคนกดเบิกหรือรับเข้าภายใน 15 นาที จะเตือนในหน้าคงเหลือและส่งเข้า LINE ถ้าตั้งไว้'), el('div', { className: 'btns' }, autoB, every), wst, el('label', { className: 'ck', htmlFor: 'who' }, who, ' เก็บภาพคนที่อยู่หน้าชั้นไว้กับเหตุการณ์ด้วย (อาจเห็นหน้าคน ควรแจ้งคนในแผนกก่อน)'));
+    const liveBox = el('div', { hidden: true }, el('h3', {}, 'เฝ้าชั้นอัตโนมัติ'), el('p', {}, 'เมื่อมีคนมาที่ชั้น กล้องจะตรวจให้เองทันทีที่ภาพนิ่ง และตรวจซ้ำตามรอบเวลาที่เลือก เมื่อของในช่องเปลี่ยนโดยไม่มีคนกดเบิกหรือรับเข้าภายใน 15 นาที จะเตือนในหน้าคงเหลือและส่งเข้า LINE ถ้าตั้งไว้'), el('div', { className: 'btns' }, autoB, every), wst, el('label', { className: 'ck', htmlFor: 'who' }, who, ' เก็บภาพคนที่อยู่หน้าชั้นไว้กับเหตุการณ์ด้วย (อาจเห็นหน้าคน ควรแจ้งคนในแผนกก่อน)'));
     // ปุ่มหมุนกล้อง: แตะเพื่อขยับทีละนิด กดค้างเพื่อหมุนต่อเนื่อง
     const pad = el('div', { className: 'pad', role: 'group', ariaLabel: 'หมุนกล้อง' }), padMsg = el('p', { className: 'sub' }), padRe = btn('ลองอีกครั้ง', () => probe(true), 'alt'), pu = el('input', { id: 'pt-user', value: 'admin', autocomplete: 'off', required: true }), pp = el('input', { id: 'pt-pass', type: 'password', autocomplete: 'off', required: true }), pOk = el('button', { textContent: 'ใช้รหัสนี้หมุนกล้อง' }), padLogin = el('form', { hidden: true }, el('p', {}, 'ลองใส่ Safety Code ที่สติกเกอร์บนตัวกล้อง หรือรหัสอุปกรณ์ที่ตั้งไว้ในแอปของกล้อง ภาพจากกล้องจะยังใช้รหัสเดิม'), el('label', { htmlFor: 'pt-user' }, 'ชื่อผู้ใช้'), pu, el('label', { htmlFor: 'pt-pass' }, 'รหัสผ่านหรือ Safety Code'), pp, el('div', { className: 'btns' }, pOk)), padBox = el('div', { hidden: true }, el('h3', {}, 'หมุนกล้อง'), pad, padMsg, padRe, padLogin);
     padLogin.onsubmit = guard(pOk, async () => { say('กำลังตรวจรหัสกับกล้อง'); await Local.call('/api/ptz-login', { user: pu.value, pass: pp.value }); pp.value = ''; say('หมุนกล้องได้แล้ว'); await probe(); }); let turning = false, canTurn = false;
@@ -313,7 +320,7 @@ V.shelf = () => {
     act.append(pickBox, tip, fullBox, el('div', { className: 'btns' }, chk, fast, saveRef, redo));
     const file = el('input', { id: 'photo', type: 'file', accept: 'image/*', hidden: true }); file.onchange = guard(file, async () => { const f = file.files[0]; file.value = ''; if (!f) return; const u = URL.createObjectURL(f); try { const i = await loadImg(u); stopCam(); label(); pickBox.hidden = true; const k = Math.min(1, 2400 / Math.max(i.naturalWidth, i.naturalHeight)); cv.width = i.naturalWidth * k; cv.height = i.naturalHeight * k; cv.getContext('2d').drawImage(i, 0, 0, cv.width, cv.height); ready(); } finally { URL.revokeObjectURL(u); } });
     const label = () => { openR.textContent = cam.live && cam.kind === 'rtsp' ? 'ปิดกล้อง' : 'เปิดกล้องวงจรปิด'; openB.textContent = cam.live && cam.kind !== 'rtsp' ? 'ปิดกล้อง' : 'ใช้เว็บแคมของคอม'; };
-    const run = (kind, w, h, draw) => { cam.kind = kind; cam.gone = false; cv.width = w; cv.height = h; cam.draw = draw; draw(); cam.tick = setInterval(draw, 250); cam.look = setInterval(peek, 1000); cam.live = true; label(); ready(); };
+    const run = (kind, w, h, draw) => { cam.kind = kind; cam.gone = false; cv.width = w; cv.height = h; cam.draw = draw; draw(); cam.tick = setInterval(draw, 250); cam.look = setInterval(() => { peek(); motion(); }, 1000); cam.live = true; label(); ready(); };
     const openRtsp = async () => {
       const get = async () => { const r = await fetch('/api/cam.jpg'); if (!r.ok) throw E((await r.json().catch(() => ({}))).th || 'เปิดกล้องวงจรปิดไม่ได้'); return createImageBitmap(await r.blob()); };
       if (!cam.live) say('กำลังต่อกล้องวงจรปิด รอสักครู่'); let im = await get(); if (!cv.isConnected) return; stopCam(); pickBox.hidden = true; $('msg').replaceChildren();

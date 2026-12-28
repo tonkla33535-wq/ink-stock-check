@@ -99,3 +99,10 @@ test('หมุนกล้อง: ลงชื่อแบบเวลาท้
   const st2 = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'st-'))), S2 = createServer({ store: st2, camera: new (require('../src/camera.js').Camera)('none'), port: 0, ptz: new Ptz(ports) }), p2 = await S2.listen(); t.after(() => { S2.close(); st2.close && st2.close(); }); const post = async (u, b) => { const r = await fetch(`http://127.0.0.1:${p2}${u}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); return { s: r.status, j: await r.json() }; };
   await post('/api/settings', { rtsp: url }); assert.equal((await post('/api/ptz', {})).j.code, 'ptz_login'); assert.equal((await post('/api/ptz-login', { user: 'admin', pass: 'no' })).j.code, 'ptz_login'); assert(!S2.cfg().onvif); assert.equal((await post('/api/ptz-login', { user: 'admin', pass: 'SAFETY' })).s, 200); assert.equal((await post('/api/ptz', { dir: 'up' })).s, 200); await post('/api/ptz', { stop: true }); assert.equal(S2.cfg().rtsp, url); assert(!JSON.stringify((await post('/api/settings', {})).j).includes('SAFETY')); await post('/api/settings', { rtsp: url }); assert.equal(S2.cfg().onvif, '');
 });
+
+test('ความเคลื่อนไหวหน้าชั้นปลุกการตรวจครั้งเดียวหลังภาพนิ่ง', () => {
+  const Rules = require('../web/rules.js'), s = {}, run = L => L.map((n, i) => Rules.motion(s, n, (run.t = (run.t || 0) + 1000)) ? i : -1).filter(i => i >= 0);
+  assert.deepStrictEqual(run([0, .01, .02, 0, 0, 0, 0]), []); // จุดรบกวนเล็กน้อยไม่ปลุก
+  assert.deepStrictEqual(run([.2, .1, .02, 0, 0, 0, 0, 0, 0]), [5]); // ยังขยับน้อย ๆ อยู่ให้รอ
+  assert.deepStrictEqual(run([.2, 0, .2, 0, 0, 0, .05, 0, 0, 0]), [5, 9]);
+});
