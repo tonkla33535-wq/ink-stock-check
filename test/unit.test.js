@@ -162,3 +162,13 @@ test('เรื่องแจ้งเตือนยาวเกินหน�
 test('รุ่นเดิมที่ประวัติมีรายการแปลกยังเบิกได้', () => {
   st.set('items/OLD', item({ code: 'OLD', qty: 5, log: [{ at: 1, k: 'in', d: 5, b: 5, p: 'ก' }] })); assert.equal(st.move({ code: 'OLD', k: 'out', n: 1, p: 'ก', dp: 'ข', id: 'oldold1' }), 4); st.delete('items/OLD');
 });
+test('ภาพคนมาหยิบหมึก: เก็บ ดูได้เฉพาะผู้ดูแล และลบเองตามกำหนด', async () => {
+  const V = require('../src/visits.js'), n = Date.now(), D = 864e5, img = 'data:image/jpeg;base64,/9j/2Q==', add = o => call('POST', '/api/visit', { at: n, ch: [], img, ...o }), ids = () => Object.keys(st.col('visits')).sort(), F = () => fs.readdirSync(path.join(dir, 'photos')).length;
+  st.set('items/A', item({ log: [{ id: 'lg1', at: n - 40 * 60000, k: 'out', d: -1, b: 4, p: 'ก', dp: 'ข' }] }));
+  const took = (await add({ ch: [{ code: 'A', dir: -1 }], at: n - 3e6 })).j.id, near = (await add({ at: n - 38 * 60000 })).j.id, pass = (await add({ at: n - 5e6 })).j.id, fresh = (await add({})).j.id, old = (await add({ ch: [{ code: 'A', dir: -1 }], at: n - 91 * D })).j.id;
+  assert.equal(new Set([took, near, pass, fresh, old]).size, 5); V.purge(st, n); assert.deepEqual(ids(), [took, near, fresh].sort()); assert.equal(F(), 3);
+  assert.equal((await call('GET', '/api/visit.jpg?id=' + took)).s, 200); assert.equal((await call('GET', '/api/visit.jpg?id=' + pass)).s, 404); assert.equal((await call('GET', '/api/visit.jpg?id=../stock')).s, 400);
+  for (const o of [{ img: 'x' }, { ch: null }, { ch: [{ code: 'A', dir: 5 }] }, { at: 'x' }, { id: '../x' }, { at: n + 1e6 }]) assert.equal((await add(o)).s, 400);
+  assert.equal(Object.keys(st.dump().docs).some(k => k.startsWith('visits/')), false); st.load(st.dump()); assert.equal(ids().length, 3); // นำเข้าไฟล์สำรองแล้วภาพยังอยู่
+  st.set('items/A', item()); V.purge(st, n + 2 * D); assert.deepEqual(ids(), [took, near].sort()); st.set('shelf/watch', { on: false, days: 30 }); V.purge(st, n + 31 * D); assert.equal(ids().length, 0); assert.equal(F(), 0); st.delete('shelf/watch');
+});

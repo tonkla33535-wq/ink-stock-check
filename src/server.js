@@ -1,6 +1,6 @@
 // เว็บเซิร์ฟเวอร์ในวงเน็ตภายใน: คอมเครื่องที่ติดตั้งเป็นผู้ดูแล เครื่องอื่นเบิกและรับเข้าได้เลย ส่วนหลังบ้านต้องล็อกอิน
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
-const { fail } = require('./store.js'), { okUrl, find, discover } = require('./camera.js'), line = require('./line.js'), { count } = require('./count.js'), report = require('./report.js'), Rules = require('../web/rules.js'), { Auth, KEEP } = require('./auth.js'), { Ptz } = require('./ptz.js');
+const { fail } = require('./store.js'), { okUrl, find, discover } = require('./camera.js'), line = require('./line.js'), { count } = require('./count.js'), report = require('./report.js'), Rules = require('../web/rules.js'), { Auth, KEEP } = require('./auth.js'), { Ptz } = require('./ptz.js'), visits = require('./visits.js');
 const WEB = path.join(__dirname, '..', 'web'), MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', txt: 'text/plain; charset=utf-8', png: 'image/png' };
 const CSP = "default-src 'self'; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const SECRETS = ['rtsp', 'line', 'claude', 'onvif'];
@@ -25,7 +25,7 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
   const api = {
     'GET /api/info': (_, w) => ({ admin: w.lv > 1, view: w.lv > 0, local: w.local, user: w.u, base: base(), version, rtsp: !!cfg().rtsp, claude: !!cfg().claude, depts: usual() }),
     'GET /api/docs': (u, w) => {
-      const c = u.searchParams.get('c'); if (!/^(items|archive|examples|events|shelf)$/.test(c)) throw fail('invalid_argument'); if (w.lv < (c === 'items' ? 0 : c === 'archive' ? 1 : 2)) throw need(w);
+      const c = u.searchParams.get('c'); if (!/^(items|archive|examples|events|shelf|visits)$/.test(c)) throw fail('invalid_argument'); if (w.lv < (c === 'items' ? 0 : c === 'archive' ? 1 : 2)) throw need(w);
       const docs = store.col(c); if (c === 'items') { const n = Date.now(), p = plan(); for (const k in docs) docs[k].fc = Rules.forecast(docs[k], n, p); } if (c === 'items' && !w.lv) for (const k in docs) { const { code, name, color, qty, min, cap, fc } = docs[k]; docs[k] = { code, name, color, qty, min, cap, fc }; } return { docs }; // ไม่ส่งชื่อผู้เบิกให้คนที่ไม่ได้ล็อกอิน
     },
     'POST /api/move': (_, __, b) => ({ b: store.move(b) }),
@@ -48,6 +48,7 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
     'ADMIN POST /api/cam-connect': async (_, __, b) => { if (finding) throw fail('busy', 'กำลังต่อกล้องอยู่ รอสักครู่', 409); finding = true; try { const r = await find(camera.bin, b); api['ADMIN POST /api/settings'](_, __, { rtsp: r.url }); return { img: r.frame.toString('base64') }; } catch (e) { throw e.status ? e : fail('camera', e.message, 503); } finally { finding = false; } },
     'ADMIN POST /api/line-test': async () => { const c = cfg(); if (!c.line) throw fail('invalid_argument', 'ใส่ Channel access token ก่อน'); try { await line.send(c.line, c.lineTo, 'ทดสอบแจ้งเตือนจากโปรแกรมสต็อก'); } catch (e) { throw fail('line', e.message); } store.kv('lineLast', { at: Date.now(), ok: true, msg: 'ส่งข้อความทดสอบสำเร็จ' }); return {}; },
     'ADMIN POST /api/count': async (_, __, b) => { const k = cfg().claude; if (!k) throw fail('ai', 'ยังไม่ได้ใส่ Claude API key ในหน้าตั้งค่า ใช้ตรวจแบบเร็วแทนได้'); if (typeof b.prompt !== 'string' || !Array.isArray(b.images) || !b.images.length || b.images.length > 8) throw fail('invalid_argument'); return { data: await count(k, b.prompt, b.images) }; },
+    'ADMIN POST /api/visit': (_, __, b) => visits.save(store, b),
     'ADMIN GET /api/export': () => store.dump(),
     'ADMIN POST /api/import': (_, __, b) => ({ n: store.load(b) }),
     'ADMIN POST /api/update': async (_, __, b) => { if (!updater) throw fail('update', 'เวอร์ชันนี้ยังไม่ได้เชื่อมกับ GitHub'); if (b.now) updater.now(); else await updater.check(); return updater.state(); }
@@ -61,6 +62,7 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
         const from = req.headers['sec-fetch-site']; if (from && from !== 'same-origin' && from !== 'none') throw fail('forbidden', '', 403);
         if (p === '/api/events') { res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' }); res.write(': \n\n'); clients.add(res); req.on('close', () => clients.delete(res)); return; }
         if (p === '/api/cam.jpg' && req.method === 'GET') { if (w.lv < 2) throw need(w); let f; try { f = await camera.read(); } catch (e) { throw fail('camera', e.message, 503); } res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' }); return res.end(f); }
+        if (p === '/api/visit.jpg' && req.method === 'GET') { if (w.lv < 2) throw need(w); const f = visits.file(store, u.searchParams.get('id')); let d; try { d = await fs.promises.readFile(f); } catch { throw fail('not_found', 'ภาพนี้ถูกลบไปแล้ว', 404); } res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' }); return res.end(d); }
         if (p === '/api/report.pdf' && req.method === 'GET') { if (!w.lv) throw need(w); doc(u); if (!pdf) throw fail('pdf', 'สร้าง PDF ไม่ได้ในเวอร์ชันนี้', 501); let f; try { f = await pdf('report' + u.search); } catch (e) { console.error('pdf', e.message); throw fail('pdf', 'สร้าง PDF ไม่สำเร็จ ลองใหม่อีกครั้ง', 500); } res.writeHead(200, { 'content-type': 'application/pdf', 'cache-control': 'no-store' }); return res.end(f); }
         const k = req.method + ' ' + p, h = api[k] || (api['ADMIN ' + k] && (w.lv > 1 ? api['ADMIN ' + k] : () => { throw need(w); })) || (api['LOCAL ' + k] && (local ? api['LOCAL ' + k] : () => { throw fail('forbidden', 'ทำรายการนี้ได้ที่คอมเครื่องที่ติดตั้งโปรแกรมเท่านั้น', 403); })), io = k === 'POST /api/login' || k === 'POST /api/logout'; if (!h && !io) throw fail('not_found', '', 404); let b;
         if (req.method === 'POST') { if (!/^application\/json/.test(req.headers['content-type'] || '') || (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) throw fail('forbidden', '', 403); b = await body(req, w.lv > 1 ? 60e6 : 1e5); if (!b || typeof b !== 'object') throw fail('invalid_argument'); if (!req.headers['x-watch']) state.lastUse = Date.now(); }
@@ -73,7 +75,8 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
       res.writeHead(200, { 'content-type': MIME[f.split('.').pop()] || 'application/octet-stream', 'cache-control': 'no-cache' }); res.end(d);
     } catch (e) { if (!e.status) console.error(e.message); if (!res.headersSent) json(e.status || 500, { code: e.code || 'error', th: e.th || undefined }); else res.end(); }
   });
+  const tidy = () => { try { visits.purge(store); } catch (e) { console.error('visits', e.message); } }; tidy(); const tidyT = setInterval(tidy, 60000); tidyT.unref();
   const notifier = new line.Notifier(store, cfg); camera.use(cfg().rtsp || '');
-  return { srv, cfg, base, state, notifier, listen: () => new Promise((ok, no) => { srv.once('error', no); srv.listen(port, '0.0.0.0', () => { notifier.start(); ok(srv.address().port); }); }), close: () => { clearInterval(beat); notifier.stop(); ptz.stop().catch(() => { }); camera.stop(); clients.forEach(r => r.end()); srv.close(); srv.closeAllConnections(); } };
+  return { srv, cfg, base, state, notifier, listen: () => new Promise((ok, no) => { srv.once('error', no); srv.listen(port, '0.0.0.0', () => { notifier.start(); ok(srv.address().port); }); }), close: () => { clearInterval(beat); clearInterval(tidyT); notifier.stop(); ptz.stop().catch(() => { }); camera.stop(); clients.forEach(r => r.end()); srv.close(); srv.closeAllConnections(); } };
 }
 module.exports = { createServer, lanIp };
