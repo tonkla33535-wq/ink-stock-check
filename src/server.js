@@ -1,13 +1,13 @@
 // เว็บเซิร์ฟเวอร์ในวงเน็ตภายใน: คอมเครื่องที่ติดตั้งเป็นผู้ดูแล เครื่องอื่นเบิกและรับเข้าได้เลย ส่วนหลังบ้านต้องล็อกอิน
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
-const { fail } = require('./store.js'), { okUrl, find, discover } = require('./camera.js'), line = require('./line.js'), { count } = require('./count.js'), report = require('./report.js'), { Auth, KEEP } = require('./auth.js');
+const { fail } = require('./store.js'), { okUrl, find, discover } = require('./camera.js'), line = require('./line.js'), { count } = require('./count.js'), report = require('./report.js'), { Auth, KEEP } = require('./auth.js'), { Ptz } = require('./ptz.js');
 const WEB = path.join(__dirname, '..', 'web'), MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', txt: 'text/plain; charset=utf-8', png: 'image/png' };
 const CSP = "default-src 'self'; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const SECRETS = ['rtsp', 'line', 'claude'];
 function lanIp() {
   const L = Object.entries(os.networkInterfaces()).flatMap(([n, a]) => a.filter(x => x.family === 'IPv4' && !x.internal && !x.address.startsWith('169.254.')).map(x => ({ ip: x.address, s: (/vethernet|virtual|vmware|wsl|docker|hyper-v|vpn|tun|tap/i.test(n) ? 10 : 0) + (/^192\.168\./.test(x.address) ? 0 : 1) }))); L.sort((a, b) => a.s - b.s); return L.length ? L[0].ip : '127.0.0.1';
 }
-function createServer({ store, camera, port, version = 'dev', seal = x => x, unseal = x => x, updater = null, license = '', pdf = null }) {
+function createServer({ store, camera, port, version = 'dev', seal = x => x, unseal = x => x, updater = null, license = '', pdf = null, ptz = new Ptz() }) {
   const cfg = () => { const c = store.kv('cfg') || {}, o = { ...c }; for (const k of SECRETS) if (c[k]) try { o[k] = unseal(c[k]); } catch { o[k] = ''; } return o; };
   const base = () => cfg().base || `http://${lanIp()}:${srv.address() ? srv.address().port : port}`;
   const loop = a => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
@@ -37,6 +37,10 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
     },
     'ADMIN POST /api/line-connect': async (_, __, b) => { const t = String(b.line || '').trim(); if (!t) throw fail('invalid_argument', 'วาง Channel access token ก่อน'); let i; try { i = await line.botInfo(t); } catch (e) { throw fail('line', e.message); } api['ADMIN POST /api/settings'](_, __, { line: t }); store.kv('lineBot', i); return settings(); },
     'ADMIN POST /api/cam-discover': async () => ({ found: await discover() }),
+    'ADMIN POST /api/ptz': async (_, __, b) => { // หมุนกล้อง: ห้ามขณะเฝ้าชั้น เพราะภาพเลื่อนแล้วจะเตือนผิด
+      const u = cfg().rtsp, w = store.get('shelf/watch'); if (!u) throw fail('camera', 'ต่อกล้องวงจรปิดก่อน'); if (b.dir && w && w.on) throw fail('watching', 'กำลังเฝ้าชั้นอยู่ กดหยุดเฝ้าก่อนจึงหมุนกล้องได้', 409);
+      try { if (b.stop) await ptz.stop(); else if (b.dir) await ptz.move(u, String(b.dir)); else await ptz.probe(u); return {}; } catch (e) { throw fail('ptz', e.message, 503); }
+    },
     'ADMIN POST /api/cam-connect': async (_, __, b) => { if (finding) throw fail('busy', 'กำลังต่อกล้องอยู่ รอสักครู่', 409); finding = true; try { const r = await find(camera.bin, b); api['ADMIN POST /api/settings'](_, __, { rtsp: r.url }); return { img: r.frame.toString('base64') }; } catch (e) { throw e.status ? e : fail('camera', e.message, 503); } finally { finding = false; } },
     'ADMIN POST /api/line-test': async () => { const c = cfg(); if (!c.line) throw fail('invalid_argument', 'ใส่ Channel access token ก่อน'); try { await line.send(c.line, c.lineTo, 'ทดสอบแจ้งเตือนจากโปรแกรมสต็อก'); } catch (e) { throw fail('line', e.message); } store.kv('lineLast', { at: Date.now(), ok: true, msg: 'ส่งข้อความทดสอบสำเร็จ' }); return {}; },
     'ADMIN POST /api/count': async (_, __, b) => { const k = cfg().claude; if (!k) throw fail('ai', 'ยังไม่ได้ใส่ Claude API key ในหน้าตั้งค่า ใช้ตรวจแบบเร็วแทนได้'); if (typeof b.prompt !== 'string' || !Array.isArray(b.images) || !b.images.length || b.images.length > 8) throw fail('invalid_argument'); return { data: await count(k, b.prompt, b.images) }; },
@@ -66,6 +70,6 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
     } catch (e) { if (!e.status) console.error(e.message); if (!res.headersSent) json(e.status || 500, { code: e.code || 'error', th: e.th || undefined }); else res.end(); }
   });
   const notifier = new line.Notifier(store, cfg); camera.use(cfg().rtsp || '');
-  return { srv, cfg, base, state, notifier, listen: () => new Promise((ok, no) => { srv.once('error', no); srv.listen(port, '0.0.0.0', () => { notifier.start(); ok(srv.address().port); }); }), close: () => { clearInterval(beat); notifier.stop(); camera.stop(); clients.forEach(r => r.end()); srv.close(); srv.closeAllConnections(); } };
+  return { srv, cfg, base, state, notifier, listen: () => new Promise((ok, no) => { srv.once('error', no); srv.listen(port, '0.0.0.0', () => { notifier.start(); ok(srv.address().port); }); }), close: () => { clearInterval(beat); notifier.stop(); ptz.stop().catch(() => { }); camera.stop(); clients.forEach(r => r.end()); srv.close(); srv.closeAllConnections(); } };
 }
 module.exports = { createServer, lanIp };
