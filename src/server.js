@@ -48,7 +48,7 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
     'ADMIN POST /api/count': async (_, __, b) => { const k = cfg().claude; if (!k) throw fail('ai', 'ยังไม่ได้ใส่ Claude API key ในหน้าตั้งค่า ใช้ตรวจแบบเร็วแทนได้'); if (typeof b.prompt !== 'string' || !Array.isArray(b.images) || !b.images.length || b.images.length > 8) throw fail('invalid_argument'); return { data: await count(k, b.prompt, b.images) }; },
     'ADMIN GET /api/export': () => store.dump(),
     'ADMIN POST /api/import': (_, __, b) => ({ n: store.load(b) }),
-    'ADMIN POST /api/update': async () => { if (!updater) throw fail('update', 'เวอร์ชันนี้ยังไม่ได้เชื่อมกับ GitHub'); await updater.check(); return updater.state(); }
+    'ADMIN POST /api/update': async (_, __, b) => { if (!updater) throw fail('update', 'เวอร์ชันนี้ยังไม่ได้เชื่อมกับ GitHub'); if (b.now) updater.now(); else await updater.check(); return updater.state(); }
   };
   const srv = http.createServer(async (req, res) => {
     const json = (s, o) => { res.writeHead(s, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(o)); };

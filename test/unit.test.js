@@ -106,3 +106,14 @@ test('ความเคลื่อนไหวหน้าชั้นปล�
   assert.deepStrictEqual(run([.2, .1, .02, 0, 0, 0, 0, 0, 0]), [5]); // ยังขยับน้อย ๆ อยู่ให้รอ
   assert.deepStrictEqual(run([.2, 0, .2, 0, 0, 0, .05, 0, 0, 0]), [5, 9]);
 });
+
+test('อัปเดตทันที: ติดตั้งเมื่อโหลดเสร็จ รอไฟล์ที่ยังไม่พร้อม และไม่ติดตั้งเองถ้าไม่ได้กด', async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms)), make = (plan, o = {}) => { const u = new (require('events'))(), r = { n: 0, inst: 0 }; u.checkForUpdates = async () => { const s = plan[Math.min(r.n++, plan.length - 1)]; if (s === 'none') return u.emit('update-not-available'); if (s === 'later') { u.emit('error', Object.assign(Error('x'), { code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' })); throw Error('x'); } u.emit('update-available', { version: '9.0.0' }); await wait(5); u.emit('update-downloaded', { version: '9.0.0' }); }; r.m = require('../src/update.js')({ u, on: () => true, lastUse: () => Date.now(), install: () => { r.inst++; return !o.bad; }, retry: 5, tries: 3, delay: 1, ...o }); return r; };
+  let r = make(['ok']); r.m.now(); r.m.now(); await wait(40); assert.deepEqual([r.n, r.inst, r.m.state().busy], [1, 1, true]);
+  r = make(['later', 'later', 'ok']); r.m.now(); await wait(1); assert.match(r.m.state().msg, /เตรียมไม่เสร็จ/); assert(r.m.state().busy); await wait(80); assert.deepEqual([r.n, r.inst], [3, 1]);
+  r = make(['later']); r.m.now(); await wait(80); assert.deepEqual([r.n, r.inst, r.m.state().busy], [4, 0, false]);
+  r = make(['none']); r.m.now(); await wait(20); assert.deepEqual([r.inst, r.m.state()], [0, { msg: 'เป็นเวอร์ชันล่าสุดแล้ว', busy: false }]);
+  r = make(['ok']); await r.m.auto(); r.m.tick(); await wait(20); assert.equal(r.inst, 0); r.m.now(); await wait(20); assert.equal(r.inst, 1); // มีคนใช้อยู่จึงรอ จนกว่าจะกด
+  r = make(['ok'], { idle: 0 }); await r.m.auto(); r.m.tick(); await wait(20); assert.equal(r.inst, 1);
+  r = make(['ok'], { bad: true }); r.m.now(); await wait(40); assert.match(r.m.state().msg, /สำรองข้อมูลก่อนอัปเดตไม่สำเร็จ/); assert(!r.m.state().busy);
+});

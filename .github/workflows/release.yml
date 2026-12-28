@@ -3,7 +3,7 @@ name: release
 on:
   push: { tags: ['v*'] }
   workflow_dispatch:
-permissions: { contents: write }
+permissions: { contents: write, actions: read }
 jobs:
   build:
     runs-on: windows-latest
@@ -12,15 +12,27 @@ jobs:
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
       - name: ตรวจว่าแท็กตรงกับ package.json
         if: startsWith(github.ref, 'refs/tags/')
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
-      - run: npm ci
-      - run: npm test
-      - run: npx electron-builder --win --publish never
+      - name: ใช้ไฟล์ที่สร้างและทดสอบแล้วจาก commit เดียวกัน
+        # ช่วยให้ไฟล์ขึ้นหน้า Release เร็วหลังกดเผยแพร่ ถ้าไม่มีจะสร้างใหม่ตามปกติ
+        id: re
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          V="${GITHUB_REF_NAME#v}"; ID=$(gh run list --workflow release.yml --event workflow_dispatch --branch main --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId -q '.[0].databaseId // ""' || true)
+          if [ -n "$ID" ] && gh run download "$ID" -n installer -D dist && [ -f "dist/StockCheck-Setup-$V.exe" ] && [ -f "dist/StockCheck-Setup-$V.exe.blockmap" ] && grep -q "^version: $V" dist/latest.yml; then echo "hit=1" >> "$GITHUB_OUTPUT"; echo "ใช้ไฟล์จาก run $ID"; else rm -rf dist; fi
+      - uses: actions/setup-node@v4
+        if: "!steps.re.outputs.hit"
+        with: { node-version: 22, cache: npm }
+      - if: "!steps.re.outputs.hit"
+        run: npm ci
+      - if: "!steps.re.outputs.hit"
+        run: npm test
+      - if: "!steps.re.outputs.hit"
+        run: npx electron-builder --win --publish never
       - name: ติดตั้งและเปิดโปรแกรมจริง
+        if: "!steps.re.outputs.hit"
         run: |
           V=$(node -p "require('./package.json').version")
           "dist/StockCheck-Setup-$V.exe" //S
@@ -28,7 +40,8 @@ jobs:
           node test/smoke.js "$V"
           taskkill //F //IM "Stock Check.exe" || true
       - uses: actions/upload-artifact@v4
-        with: { name: installer, path: 'dist/*.exe', retention-days: 7 }
+        if: "!steps.re.outputs.hit"
+        with: { name: installer, path: "dist/StockCheck-Setup-*.exe*\ndist/latest.yml", retention-days: 30 }
       - name: ออกเวอร์ชันบน GitHub Releases
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -54,4 +67,6 @@ jobs:
           "old/StockCheck-Setup-${OLD#v}.exe" //S
           "$LOCALAPPDATA/Programs/stock-check/Stock Check.exe" --hidden &
           node test/smoke.js "${OLD#v}"
+          # เวอร์ชันที่มีปุ่มอัปเดตทันที ให้กดปุ่มนั้นแทนการรอ
+          curl -s -X POST -H 'content-type: application/json' -d '{"now":true}' http://localhost:8321/api/update || true
           KEEP=1 node test/smoke.js "${GITHUB_REF_NAME#v}" 420

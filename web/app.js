@@ -423,6 +423,11 @@ V.settings = () => {
       ...S.users.map(x => el('div', { className: 'it' }, el('span', { className: 'chip', hidden: true }), el('span', {}, x.u, el('small', {}, x.role === 'admin' ? 'ผู้ดูแล' : 'ดูอย่างเดียว')), btn('ลบบัญชี', () => put({ u: x.u, del: true }, `ลบบัญชี ${x.u} แล้ว`), 'alt'))),
       form(ok, () => put({ u: val('u-name'), pass: $('u-pass').value, role: role.value }, 'บันทึกบัญชีแล้ว'), inp('u-name', 'ชื่อผู้ใช้', { maxLength: 30, required: true }, 'ใส่ชื่อเดิมเพื่อเปลี่ยนรหัสผ่านหรือสิทธิ์'), inp('u-pass', 'รหัสผ่าน', { type: 'password', autocomplete: 'new-password', minLength: 8, required: true }, 'อย่างน้อย 8 ตัว และอย่าใช้รหัสเดียวกับบัญชีอื่น'), el('label', { htmlFor: 'u-role' }, 'สิทธิ์'), role, row(ok)));
   };
+  // ตามความคืบหน้าของการอัปเดต และโหลดหน้าใหม่เมื่อโปรแกรมเปิดเวอร์ชันใหม่แล้ว
+  const um = el('p', { className: 'upmsg', ariaLive: 'polite' }), old = Local.info.version; let ft; const follow = () => {
+    clearTimeout(ft); um.textContent = S.update ? S.update.msg : ''; if (cur !== 'settings' || !S.update || !S.update.busy) return;
+    ft = setTimeout(async () => { try { const x = await (await fetch('/api/info')).json(); if (x.version !== old) return location.reload(); S.update = (await Local.call('/api/settings')).update; } catch { S.update = { msg: 'กำลังติดตั้ง โปรแกรมจะเปิดใหม่เองในประมาณ 1 นาที', busy: true }; } follow(); }, 1500);
+  };
   const paint = () => {
     const y = scrollY, u = S.update, lt = el('pre', { className: 'lic' }), lic = more('lic', 'สิทธิ์การใช้งาน', lt), text = async () => { if (lic.open && !lt.textContent) lt.textContent = await (await fetch('/license.txt')).text(); }; lic.addEventListener('toggle', text);
     const file = el('input', { type: 'file', accept: '.json', hidden: true, id: 'imp' }); let wait = null; const yes = btn('แทนที่ข้อมูลเดิม', async () => { const r = await Local.call('/api/import', wait); say(`นำเข้าแล้ว ${r.n} รุ่น`); location.hash = 'stock'; }); yes.hidden = true;
@@ -434,9 +439,9 @@ V.settings = () => {
       el('h2', {}, 'หน่วยงานและเครื่องนี้'), users(),
       sec('org', 'ชื่อหน่วยงานบนรายงาน', S.org ? 'ตั้งแล้ว' : 'ยังไม่ได้ตั้ง', S.org, S.org || 'พิมพ์เองได้ แสดงที่หัวรายงาน PDF', form(o, () => save({ org: val('org') }), inp('org', 'ชื่อหน่วยงานหรือแผนก', { value: S.org, maxLength: 200 }), row(o))),
       sec('base', 'ที่อยู่สำหรับมือถือและ QR', S.base ? 'กำหนดเอง' : 'อัตโนมัติ', 1, S.base || S.autoBase, P('มือถือที่ต่อ Wi-Fi วงเดียวกับคอมเปิดที่อยู่นี้ได้: ' + (S.base || S.autoBase)), P('โปรแกรมหาให้เอง ก่อนพิมพ์ป้าย QR ควรให้ฝ่าย IT ตั้ง IP ของคอมให้คงที่ เพราะถ้าเลขนี้เปลี่ยนต้องพิมพ์ป้ายใหม่'), form(b, () => save({ base: val('base') }), inp('base', 'กำหนดที่อยู่เอง (ปกติเว้นว่าง)', { value: S.base, placeholder: S.autoBase }), row(b))),
-      sec('upd', 'อัปเดตโปรแกรม', S.autoUpdate ? 'อัตโนมัติ' : 'ปิดอยู่', S.autoUpdate, `เวอร์ชัน ${S.version}` + (u && u.msg ? ` ${u.msg}` : ''), u ? '' : P('ยังไม่ได้เชื่อมกับ GitHub'), el('label', { className: 'ck', htmlFor: 'autoup' }, auto, ' อัปเดตอัตโนมัติ (ปิดไว้ถ้าต้องการกลับไปใช้เวอร์ชันเก่า)'), u ? row(btn('ตรวจอัปเดตตอนนี้', async () => { S.update = await Local.call('/api/update', {}); paint(); }, 'alt')) : ''),
+      sec('upd', 'อัปเดตโปรแกรม', S.autoUpdate ? 'อัตโนมัติ' : 'ปิดอยู่', S.autoUpdate, `เวอร์ชัน ${S.version}`, u ? '' : P('ยังไม่ได้เชื่อมกับ GitHub'), el('label', { className: 'ck', htmlFor: 'autoup' }, auto, ' อัปเดตอัตโนมัติ (ปิดไว้ถ้าต้องการกลับไปใช้เวอร์ชันเก่า)'), u ? P('กดแล้วโปรแกรมจะตรวจ ดาวน์โหลด และติดตั้งเวอร์ชันใหม่ให้เลย ระหว่างติดตั้งประมาณ 1 นาที มือถือจะเบิกไม่ได้ชั่วคราว') : '', u ? row(btn('อัปเดตทันที', async () => { S.update = await Local.call('/api/update', { now: true }); follow(); }), um) : ''),
       sec('bak', 'สำรองและนำเข้าข้อมูล', 'ทุกวัน', 1, 'โปรแกรมสำรองให้เอง และนำข้อมูลจากไฟล์สำรองกลับมาได้', P(`ไฟล์สำรองประจำวันอยู่ที่ ${S.dir}`), row(btn('บันทึกไฟล์สำรอง', async () => saveFile('stock-backup.json', JSON.stringify(await Local.call('/api/export')))), btn('นำเข้าไฟล์สำรอง', () => file.click(), 'alt'), file, yes)),
-      lic); scrollTo(0, y); text();
+      lic); scrollTo(0, y); text(); follow();
   };
   view.replaceChildren(el('h1', {}, 'ตั้งค่า')); Local.call('/api/settings').then(x => { S = x; if (cur === 'settings') paint(); }, e => say(why(e), 1)); return () => { };
 };

@@ -27,12 +27,10 @@ let sig = ''; function syncWatch() {
 
 function updates() {
   if (!app.isPackaged || !fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))) return null;
-  const { autoUpdater: u } = require('electron-updater'); u.autoDownload = true; u.autoInstallOnAppQuit = false; u.logger = null; let msg = '', ready = null, manual = false; const idle = +process.env.STOCK_IDLE_MS || 5 * 60000;
-  u.on('update-not-available', () => msg = 'เป็นเวอร์ชันล่าสุดแล้ว'); u.on('update-available', i => msg = `กำลังดาวน์โหลดเวอร์ชัน ${i.version}`); u.on('error', e => { console.error('update', e.message); msg = 'ตรวจอัปเดตไม่สำเร็จ จะลองใหม่ภายหลัง'; }); u.on('update-downloaded', i => { ready = i.version; msg = `เวอร์ชัน ${i.version} พร้อมแล้ว จะติดตั้งเองเมื่อไม่มีคนใช้งาน 5 นาที`; });
-  const on = () => S.cfg().autoUpdate !== false, check = async force => { if (!force && !on()) return; if (ready) return; manual = !!force; msg = 'กำลังตรวจอัปเดต'; try { await u.checkForUpdates(); } catch { } };
-  setTimeout(check, 15000); setInterval(check, 4 * 36e5);
-  setInterval(() => { if (!ready || !(on() || manual) || quitting || Date.now() - S.state.lastUse < idle) return; try { store.backup('before-update'); } catch (e) { console.error(e.message); return; } quitting = true; u.quitAndInstall(true, true); }, Math.min(30000, idle));
-  return { check: () => check(true), state: () => ({ msg }) };
+  const { autoUpdater: u } = require('electron-updater'), idle = +process.env.STOCK_IDLE_MS || undefined;
+  const install = () => { if (quitting) return true; try { store.backup('before-update'); } catch (e) { console.error(e.message); return false; } quitting = true; u.quitAndInstall(true, true); return true; };
+  const m = require('./update.js')({ u, on: () => S.cfg().autoUpdate !== false, lastUse: () => S.state.lastUse, install, idle });
+  setTimeout(m.auto, 15000); setInterval(m.auto, 4 * 36e5); setInterval(m.tick, Math.min(30000, idle || 30000)); return m;
 }
 
 app.on('second-instance', open); app.on('window-all-closed', () => { });
@@ -40,7 +38,7 @@ app.on('before-quit', () => { quitting = true; }); app.on('will-quit', () => { i
 app.whenReady().then(async () => {
   const dir = path.join(app.getPath('userData'), 'data'); fs.mkdirSync(dir, { recursive: true }); store = new Store(dir);
   const can = safeStorage.isEncryptionAvailable(), seal = v => can ? 'e:' + safeStorage.encryptString(v).toString('base64') : 'p:' + v, unseal = v => v.startsWith('e:') ? safeStorage.decryptString(Buffer.from(v.slice(2), 'base64')) : v.slice(2);
-  const lic = path.join(__dirname, '..', 'LICENSE'), upd = { check: () => { }, state: () => null }; S = createServer({ store, camera: new Camera(ffmpeg()), port: PORT, version: app.getVersion(), seal, unseal, updater: upd, pdf, license: fs.readFileSync(lic, 'utf8') + '\n\n' + fs.readFileSync(path.join(__dirname, '..', 'THIRD-PARTY-NOTICES.md'), 'utf8') });
+  const lic = path.join(__dirname, '..', 'LICENSE'), upd = { check: () => { }, now: () => { }, state: () => null }; S = createServer({ store, camera: new Camera(ffmpeg()), port: PORT, version: app.getVersion(), seal, unseal, updater: upd, pdf, license: fs.readFileSync(lic, 'utf8') + '\n\n' + fs.readFileSync(path.join(__dirname, '..', 'THIRD-PARTY-NOTICES.md'), 'utf8') });
   try { await S.listen(); } catch (e) { dialog.showErrorBox('Stock Check', e.code === 'EADDRINUSE' ? `มีโปรแกรมอื่นใช้พอร์ต ${PORT} อยู่ ปิดโปรแกรมนั้นแล้วเปิดใหม่` : 'เปิดโปรแกรมไม่ได้: ' + e.message); app.exit(1); return; }
   Object.assign(upd, updates());
   session.defaultSession.setPermissionRequestHandler((wc, p, cb) => cb((p === 'media' || p === 'clipboard-sanitized-write') && wc.getURL().startsWith(url))); session.defaultSession.setPermissionCheckHandler((wc, p, origin) => (p === 'media' || p === 'clipboard-sanitized-write') && url.startsWith(origin));
