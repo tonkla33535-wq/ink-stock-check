@@ -445,6 +445,17 @@ V.settings = () => {
       ...S.users.map(x => el('div', { className: 'it' }, el('span', { className: 'chip', hidden: true }), el('span', {}, x.u, el('small', {}, x.role === 'admin' ? 'ผู้ดูแล' : 'ดูอย่างเดียว')), btn('ลบบัญชี', () => put({ u: x.u, del: true }, `ลบบัญชี ${x.u} แล้ว`), 'alt'))),
       form(ok, () => put({ u: val('u-name'), pass: $('u-pass').value, role: role.value }, 'บันทึกบัญชีแล้ว'), inp('u-name', 'ชื่อผู้ใช้', { maxLength: 30, required: true }, 'ใส่ชื่อเดิมเพื่อเปลี่ยนรหัสผ่านหรือสิทธิ์'), inp('u-pass', 'รหัสผ่าน', { type: 'password', autocomplete: 'new-password', minLength: 8, required: true }, 'อย่างน้อย 8 ตัว และอย่าใช้รหัสเดียวกับบัญชีอื่น'), el('label', { htmlFor: 'u-role' }, 'สิทธิ์'), role, row(ok)));
   };
+  // ย้ายที่เก็บข้อมูลไปไดรฟ์อื่น
+  const gb = n => n === null || n === undefined ? '-' : n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1048576)) + ' MB', disk = () => {
+    const D = S.place; if (!D) return ''; const low = D.free !== null && D.free < 2147483648, here = Local.info.local, box = el('div');
+    const go2 = r => { const t = r.has ? 'ใช้ข้อมูลชุดนี้' : 'ย้ายข้อมูล'; box.replaceChildren(P(r.has ? `พบข้อมูล Stock Check อยู่แล้วที่ ${r.dir} (แก้ไขล่าสุด ${when(r.at)}) ถ้าใช้ชุดนี้ ยอดและประวัติจะเปลี่ยนเป็นของชุดนั้น ข้อมูลที่ใช้อยู่ตอนนี้ยังอยู่ที่เดิม` : `จะย้าย ${gb(r.need)} ไปที่ ${r.dir} (ไดรฟ์นี้ว่าง ${gb(r.free)}) โปรแกรมจะปิดแล้วเปิดใหม่เอง ระหว่างนั้นมือถือจะเบิกไม่ได้ชั่วคราว`), row(btn(t, async () => {
+      say(r.has ? 'กำลังเปลี่ยนที่เก็บข้อมูล' : 'กำลังย้ายข้อมูล อย่าปิดคอม'); await Local.call('/api/place', { dir: r.root, go: true, use: r.has }); box.replaceChildren(P('กำลังเปิดโปรแกรมใหม่ รอสักครู่')); for (let i = 0; i < 60; i++) { await sleep(1500); try { if ((await Local.call('/api/settings')).dir === r.dir) return location.reload(); } catch { } } throw E('โปรแกรมยังไม่เปิดใหม่ ลองเปิดจากไอคอนบนเดสก์ท็อป');
+    }), btn('ยกเลิก', () => box.replaceChildren(), 'alt'))); };
+    const del = D.old ? btn('ลบข้อมูลชุดเก่า', () => { del.hidden = true; const y = btn('ยืนยันลบชุดเก่า', async () => { S = await Local.call('/api/place', { drop: true }); paint(); say('ลบข้อมูลชุดเก่าแล้ว'); }); del.after(y); }, 'alt') : null;
+    return sec('disk', 'ที่เก็บข้อมูล', low ? 'พื้นที่เหลือน้อย' : `ว่าง ${gb(D.free)}`, !low, 'เลือกไดรฟ์ที่ใช้เก็บยอด ประวัติ และภาพ', P(`ตอนนี้เก็บที่ ${D.dir} ใช้ไป ${gb(D.size)} ไดรฟ์นี้ว่าง ${gb(D.free)}`),
+      D.old ? el('div', {}, P(`ข้อมูลชุดเก่ายังอยู่ที่ ${D.old.dir} (${gb(D.old.size)}) ตรวจว่ายอดและประวัติครบแล้วค่อยลบ เพื่อคืนพื้นที่`), here ? row(del) : '') : '',
+      here ? el('div', {}, D.old ? '' : P('เลือกได้เฉพาะไดรฟ์ในเครื่องนี้ ไม่รองรับแฟลชไดรฟ์ ไดรฟ์เครือข่าย และโฟลเดอร์คลาวด์ บัญชี Windows อื่นในเครื่องนี้อาจเปิดดูโฟลเดอร์นอกไดรฟ์ C ได้'), D.old ? '' : row(btn('เลือกที่เก็บใหม่', async () => { const r = await Local.call('/api/place', { pick: true }); if (r.dir) { go2(r); box.scrollIntoView({ block: 'nearest' }); } }, 'alt')), box) : P('ย้ายได้ที่คอมเครื่องที่ติดตั้งโปรแกรมเท่านั้น'));
+  };
   // ตามความคืบหน้าของการอัปเดต และโหลดหน้าใหม่เมื่อโปรแกรมเปิดเวอร์ชันใหม่แล้ว
   const um = el('p', { className: 'upmsg', ariaLive: 'polite' }), old = Local.info.version; let ft; const follow = () => {
     clearTimeout(ft); um.textContent = S.update ? S.update.msg : ''; if (cur !== 'settings' || !S.update || !S.update.busy) return;
@@ -463,6 +474,7 @@ V.settings = () => {
       sec('org', 'ชื่อหน่วยงานบนรายงาน', S.org ? 'ตั้งแล้ว' : 'ยังไม่ได้ตั้ง', S.org, S.org || 'พิมพ์เองได้ แสดงที่หัวรายงาน PDF', form(o, () => save({ org: val('org') }), inp('org', 'ชื่อหน่วยงานหรือแผนก', { value: S.org, maxLength: 200 }), row(o))),
       sec('base', 'ที่อยู่สำหรับมือถือและ QR', S.base ? 'กำหนดเอง' : 'อัตโนมัติ', 1, S.base || S.autoBase, P('มือถือที่ต่อ Wi-Fi วงเดียวกับคอมเปิดที่อยู่นี้ได้: ' + (S.base || S.autoBase)), P('โปรแกรมหาให้เอง ก่อนพิมพ์ป้าย QR ควรให้ฝ่าย IT ตั้ง IP ของคอมให้คงที่ เพราะถ้าเลขนี้เปลี่ยนต้องพิมพ์ป้ายใหม่'), form(b, () => save({ base: val('base') }), inp('base', 'กำหนดที่อยู่เอง (ปกติเว้นว่าง)', { value: S.base, placeholder: S.autoBase }), row(b))),
       sec('upd', 'อัปเดตโปรแกรม', S.autoUpdate ? 'อัตโนมัติ' : 'ปิดอยู่', S.autoUpdate, `เวอร์ชัน ${S.version}`, u ? '' : P('ยังไม่ได้เชื่อมกับ GitHub'), el('label', { className: 'ck', htmlFor: 'autoup' }, auto, ' อัปเดตอัตโนมัติ (ปิดไว้ถ้าต้องการกลับไปใช้เวอร์ชันเก่า)'), u ? P('กดแล้วโปรแกรมจะตรวจ ดาวน์โหลด และติดตั้งเวอร์ชันใหม่ให้เลย ระหว่างติดตั้งประมาณ 1 นาที มือถือจะเบิกไม่ได้ชั่วคราว') : '', u ? row(btn('อัปเดตทันที', async () => { S.update = await Local.call('/api/update', { now: true }); follow(); }), um) : ''),
+      disk(),
       sec('bak', 'สำรองและนำเข้าข้อมูล', 'ทุกวัน', 1, 'โปรแกรมสำรองให้เอง และนำข้อมูลจากไฟล์สำรองกลับมาได้', P('ไฟล์สำรองไม่รวมภาพคนที่มาหยิบหมึก'), P(`ไฟล์สำรองประจำวันอยู่ที่ ${S.dir}`), row(btn('บันทึกไฟล์สำรอง', async () => saveFile('stock-backup.json', JSON.stringify(await Local.call('/api/export')))), btn('นำเข้าไฟล์สำรอง', () => file.click(), 'alt'), file, yes)),
       lic); scrollTo(0, y); text(); follow();
   };

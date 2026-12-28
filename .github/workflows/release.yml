@@ -38,6 +38,9 @@ jobs:
           "dist/StockCheck-Setup-$V.exe" //S
           "$LOCALAPPDATA/Programs/stock-check/Stock Check.exe" --hidden &
           node test/smoke.js "$V"
+          # ย้ายที่เก็บข้อมูลไปไดรฟ์ D แล้วตรวจว่าโปรแกรมเปิดใหม่และข้อมูลครบ
+          node test/move.js 'D:/stock-move'
+          KEEP=1 node test/smoke.js "$V"
           taskkill //F //IM "Stock Check.exe" || true
       - uses: actions/upload-artifact@v4
         if: "!steps.re.outputs.hit"
