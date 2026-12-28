@@ -14,7 +14,7 @@ class Store extends EventEmitter {
   check(p) { if (!PATH.test(p)) throw fail('invalid_argument', 'รหัสใช้ได้เฉพาะ A-Z 0-9 และขีด'); return p; }
   get(p) { const r = this.q.get.get(this.check(p)); return r ? JSON.parse(r.data) : null; }
   set(p, d) { this.check(p); if (!d || typeof d !== 'object' || Array.isArray(d)) throw fail('invalid_argument', 'ข้อมูลไม่ถูกต้อง'); if (p.startsWith('items/')) this.item(d); this.q.put.run(p, JSON.stringify(d)); this.emit('change', p.split('/')[0], p); }
-  item(d) { if (typeof d.name !== 'string' || !d.name.trim() || !Number.isInteger(d.qty) || d.qty < 0 || !Array.isArray(d.log)) throw fail('invalid_argument', 'ข้อมูลรุ่นไม่ถูกต้อง'); }
+  item(d) { if (typeof d.name !== 'string' || !d.name.trim() || !Number.isInteger(d.qty) || d.qty < 0 || !Array.isArray(d.log) || (d.price != null && !(Number.isFinite(d.price) && d.price >= 0 && d.price <= 1e7))) throw fail('invalid_argument', 'ข้อมูลรุ่นไม่ถูกต้อง'); }
   update(p, d) { const o = this.get(p); if (!o) throw fail('not_found', 'ไม่พบข้อมูลนี้ อาจถูกลบไปแล้ว', 404); this.set(p, { ...o, ...d }); }
   delete(p) { this.q.del.run(this.check(p)); this.emit('change', p.split('/')[0], p); }
   col(c) { return Object.fromEntries(this.q.col.all(c + '/', c + '0').map(r => [r.path.slice(c.length + 1), JSON.parse(r.data)])); }
