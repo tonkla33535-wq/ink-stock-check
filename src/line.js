@@ -16,7 +16,7 @@ function decide(done, { items, events, shelf }, now = Date.now(), on = ON, since
   if (on.ev) for (const [id, e] of Object.entries(events)) if (Array.isArray(e.ch) && now > e.at + Rules.GRACE && now - e.at < 2 * 864e5) { const o = Rules.open(e, items); if (o.length) cur['ev:' + id] = `${o.map(c => (items[c.code] ? items[c.code].name : c.code) + ' ' + Rules.DIR[c.dir]).join(', ')} เมื่อ ${when(e.at)} แต่ไม่พบรายการเบิกหรือรับเข้า`; }
   if (on.miss) for (const i of Rules.missing(shelf.last, items)) cur['miss:' + i.code] = `${i.name} ยอดไม่ตรง ระบบมี ${shelf.last.miss[i.code].qty} กล้องเห็น ${shelf.last.miss[i.code].n}`;
   if (on.off && Rules.offline(shelf.watch, shelf.last, now)) cur.off = `กล้องไม่ได้ตรวจชั้นตั้งแต่ ${when(Rules.lastOk(shelf.watch, shelf.last))}`;
-  const keep = (done || []).filter(k => k in cur), fresh = Object.keys(cur).filter(k => !keep.includes(k));
+  const keep = (done || []).filter(k => k in cur), fresh = []; let size = 0; for (const k of Object.keys(cur)) if (!keep.includes(k)) { size += cur[k].length + 3; if (fresh.length && size > 4500) break; fresh.push(k); } // LINE รับข้อความยาวจำกัด ที่เหลือส่งรอบถัดไป
   return { keep, fresh, text: fresh.map(k => '• ' + cur[k]).join('\n') };
 }
 async function send(token, to, text, key = randomUUID()) {

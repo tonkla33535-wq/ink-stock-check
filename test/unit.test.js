@@ -151,3 +151,14 @@ test('ลบรุ่นแล้วประวัติที่เก็บ�
 test('ที่อยู่สำหรับมือถือที่ผิดรูปแบบต้องไม่ถูกบันทึก', async () => {
   for (const base of ['http://pc:99999', 'http://1.2.3.999:80']) assert.equal((await call('POST', '/api/settings', { base })).s, 400);
 });
+test('ไฟล์สำรองที่ข้อมูลข้างในเสียต้องไม่ถูกนำเข้า', async () => {
+  const before = JSON.stringify(st.dump().docs), bad = [{ log: [null] }, { log: [{}] }, { min: 'a' }, { log: [{ id: 'x', at: null, k: 'in', d: 1, b: 1 }] }]; for (const o of bad) assert.equal((await call('POST', '/api/import', { app: 'stock-check', docs: { 'items/Q': item(o) } })).s, 400);
+  assert.equal((await call('POST', '/api/import', { app: 'stock-check', docs: { 'archive/Q-1': { code: 'Q' } } })).s, 400); assert.equal(JSON.stringify(st.dump().docs), before); assert.equal((await call('POST', '/api/import', JSON.parse(JSON.stringify(st.dump())))).s, 200);
+});
+test('เรื่องแจ้งเตือนยาวเกินหนึ่งข้อความ ส่งต่อรอบถัดไปจนครบ', () => {
+  const n = Date.now(), log = Array.from({ length: 150 }, (_, i) => ({ id: 'l' + i, at: n - 1000, k: 'in', d: 1, b: i, p: 'ผู้รับเข้าที่ชื่อยาวพอสมควร' })), all = { items: { A: item({ log }) }, events: {}, shelf: {} }; let done = [], got = 0;
+  for (let i = 0; i < 9; i++) { const d = L.decide(done, all, n, L.ON, n - 5000); if (!d.fresh.length) break; assert(d.text.length < 4900); assert.equal(d.text.split('\n').length, d.fresh.length); got += d.fresh.length; done = [...d.keep, ...d.fresh]; } assert.equal(got, 150);
+});
+test('รุ่นเดิมที่ประวัติมีรายการแปลกยังเบิกได้', () => {
+  st.set('items/OLD', item({ code: 'OLD', qty: 5, log: [{ at: 1, k: 'in', d: 5, b: 5, p: 'ก' }] })); assert.equal(st.move({ code: 'OLD', k: 'out', n: 1, p: 'ก', dp: 'ข', id: 'oldold1' }), 4); st.delete('items/OLD');
+});

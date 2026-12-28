@@ -14,13 +14,14 @@ class Store extends EventEmitter {
   check(p) { if (!PATH.test(p)) throw fail('invalid_argument', 'รหัสใช้ได้เฉพาะ A-Z 0-9 และขีด'); return p; }
   get(p) { const r = this.q.get.get(this.check(p)); return r ? JSON.parse(r.data) : null; }
   set(p, d) { this.check(p); if (!d || typeof d !== 'object' || Array.isArray(d)) throw fail('invalid_argument', 'ข้อมูลไม่ถูกต้อง'); if (p.startsWith('items/')) this.item(d); this.q.put.run(p, JSON.stringify(d)); this.emit('change', p.split('/')[0], p); }
-  item(d) { if (typeof d.name !== 'string' || !d.name.trim() || !Number.isInteger(d.qty) || d.qty < 0 || !Array.isArray(d.log) || (d.price != null && !(Number.isFinite(d.price) && d.price >= 0 && d.price <= 1e7))) throw fail('invalid_argument', 'ข้อมูลรุ่นไม่ถูกต้อง'); }
+  // strict ตรวจถึงข้างในประวัติ ใช้ตอนนำเข้าและสร้างใหม่ ไม่ใช้ตอนเบิก เพื่อไม่ให้ข้อมูลเดิมที่แปลกไปขวางการทำงาน
+  item(d, strict) { if (typeof d.name !== 'string' || !d.name.trim() || !Number.isInteger(d.qty) || d.qty < 0 || !Array.isArray(d.log) || (d.price != null && !(Number.isFinite(d.price) && d.price >= 0 && d.price <= 1e7)) || (strict && ([d.min, d.cap].some(v => v != null && !(Number.isFinite(v) && v >= 0)) || !d.log.every(l => l && typeof l.id === 'string' && Number.isFinite(l.at) && ['in', 'out', 'count'].includes(l.k) && Number.isInteger(l.d) && Number.isInteger(l.b))))) throw fail('invalid_argument', 'ข้อมูลรุ่นไม่ถูกต้อง'); }
   update(p, d) { const o = this.get(p); if (!o) throw fail('not_found', 'ไม่พบข้อมูลนี้ อาจถูกลบไปแล้ว', 404); this.set(p, { ...o, ...d }); }
   delete(p) { this.q.del.run(this.check(p)); if (p.startsWith('items/')) for (const [k, a] of Object.entries(this.col('archive'))) if ('items/' + a.code === p) this.q.del.run('archive/' + k); /* ไม่ให้ประวัติเก่าไปโผล่ในรุ่นใหม่ที่ใช้รหัสเดิม */ this.emit('change', p.split('/')[0], p); }
   col(c) { return Object.fromEntries(this.q.col.all(c + '/', c + '0').map(r => [r.path.slice(c.length + 1), JSON.parse(r.data)])); }
   // เบิก รับเข้า ตรวจนับ: อ่านและเขียนในจังหวะเดียว จึงไม่มียอดทับกัน id ซ้ำคืนผลเดิม
   move({ code, k, n, p, dp, id }) {
-    const T = v => typeof v === 'string' ? v.trim().slice(0, 60) : ''; p = T(p); dp = k === 'out' ? T(dp) : ''; if (!['in', 'out', 'count'].includes(k) || !/^[a-z0-9]{6,40}$/.test(String(id))) throw fail('invalid_argument'); if (!Number.isInteger(n) || n < (k === 'count' ? 0 : 1) || n > 9999) throw fail('invalid_argument', 'จำนวนไม่ถูกต้อง'); if (!p) throw fail('invalid_argument', 'กรุณาใส่ชื่อ'); if (k === 'out' && !dp) throw fail('invalid_argument', 'กรุณาใส่แผนก');
+    const T = v => typeof v === 'string' ? v.trim().slice(0, 60) : ''; p = T(p); dp = k === 'out' ? T(dp) : ''; if (!['in', 'out', 'count'].includes(k) || typeof id !== 'string' || !/^[a-z0-9]{6,40}$/.test(id)) throw fail('invalid_argument'); if (!Number.isInteger(n) || n < (k === 'count' ? 0 : 1) || n > 9999) throw fail('invalid_argument', 'จำนวนไม่ถูกต้อง'); if (!p) throw fail('invalid_argument', 'กรุณาใส่ชื่อ'); if (k === 'out' && !dp) throw fail('invalid_argument', 'กรุณาใส่แผนก');
     const it = this.get('items/' + code); if (!it) throw fail('not_found', 'ไม่พบหมึกรุ่นนี้', 404); let log = it.log; const old = log.find(x => x.id === id); if (old) { if (old.k !== k || (k === 'count' ? old.b : Math.abs(old.d)) !== n) throw fail('dup', `รายการก่อนหน้าบันทึกไปแล้ว ${k === 'count' ? 'นับได้ ' + old.b : Math.abs(old.d)} กล่อง ดูยอดล่าสุดก่อนทำรายการใหม่`, 409); return old.b; }
     const d = k === 'in' ? n : k === 'out' ? -n : n - it.qty, b = it.qty + d, at = Date.now(); if (b < 0) throw fail('short', `ในระบบเหลือ ${it.qty} กล่อง เบิก ${n} ไม่ได้ ถ้าของจริงมีมากกว่านี้ให้ตรวจนับก่อน`, 409);
     if (log.length >= 400) { this.set('archive/' + code + '-' + log[0].id, { code, log: log.slice(0, 200) }); log = log.slice(200); }
@@ -31,7 +32,7 @@ class Store extends EventEmitter {
   dump() { return { app: 'stock-check', v: 1, at: new Date().toISOString(), docs: Object.fromEntries(this.db.prepare('SELECT path,data FROM docs').all().map(r => [r.path, JSON.parse(r.data)])) }; }
   load(f) {
     const D = f && f.app === 'stock-check' && f.docs; if (!D || typeof D !== 'object') throw fail('invalid_argument', 'ไฟล์นี้ไม่ใช่ไฟล์สำรองของโปรแกรม');
-    for (const [p, d] of Object.entries(D)) { this.check(p); if (!d || typeof d !== 'object') throw fail('invalid_argument', 'ไฟล์สำรองเสียหาย'); if (p.startsWith('items/')) this.item(d); }
+    for (const [p, d] of Object.entries(D)) { this.check(p); if (!d || typeof d !== 'object') throw fail('invalid_argument', 'ไฟล์สำรองเสียหาย'); if (p.startsWith('items/')) this.item(d, true); if (p.startsWith('archive/')) this.item({ name: '-', qty: 0, log: d.log }, true); }
     this.backup('before-import'); this.db.exec('BEGIN IMMEDIATE'); try { this.db.exec('DELETE FROM docs'); for (const [p, d] of Object.entries(D)) this.q.put.run(p, JSON.stringify(d)); this.db.exec('COMMIT'); } catch (e) { this.db.exec('ROLLBACK'); throw e; }
     for (const c of ['items', 'events', 'shelf']) this.emit('change', c, c); return Object.keys(D).filter(p => p.startsWith('items/')).length;
   }

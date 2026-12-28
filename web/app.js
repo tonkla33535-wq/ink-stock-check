@@ -257,7 +257,7 @@ async function watcher() {
       if (!conf || !conf.ref || conf.sim || !list().some(i => i.rect)) throw E('ยังไม่ได้ตั้งรูปตั้งต้นหรือตีกรอบช่อง'); for (let k = 0; k < 3 && !cam.live; k++) { if (k) await sleep(1500); await cam.open(wat.src); } if (!cam.live) throw E('เปิดกล้องไม่ได้');
       cam.auto = true; cam.every = wat.every; cam.who = !!wat.who; cam.note.textContent = ''; cam.wake = false; const soon = await check(false); await tell(soon ? cam.note.textContent : ''); ms = !soon ? wat.every * 60000 : cam.pend ? 10000 : 60000;
     } catch (e) { stopCam(); await tell(why(e)); }
-    for (const t = Date.now(); Date.now() - t < ms && !(cam.wake && Date.now() - t > 5000);) await sleep(500);
+    for (const t = Date.now(), live = cam.live; Date.now() - t < ms && !((cam.wake || live && !cam.live) && Date.now() - t > 5000);) await sleep(500);
   }
 }
 
@@ -345,7 +345,7 @@ V.shelf = () => {
       const get = async () => { const r = await fetch('/api/cam.jpg'); if (!r.ok) throw E((await r.json().catch(() => ({}))).th || 'เปิดกล้องวงจรปิดไม่ได้'); return createImageBitmap(await r.blob()); };
       if (!cam.live) say('กำลังต่อกล้องวงจรปิด รอสักครู่'); let im = await get(); if (!cv.isConnected) return; stopCam(); pickBox.hidden = true; $('msg').replaceChildren();
       const c = cv.getContext('2d'); cam.fresh = async () => { im = await get(); }; run('rtsp', im.width, im.height, () => c.drawImage(im, 0, 0, cv.width, cv.height)); if (!Local.watch && admin()) probe(); const my = cam.run = {};
-      (async () => { while (cam.run === my && !cam.gone) { await sleep(500); try { const n = await get(); if (cam.run === my) im = n; } catch (e) { if (cam.run === my && !cam.gone && !Local.watch) { stopCam(); label(); cam.paint(); say(why(e), 1); } break; } } })();
+      (async () => { while (cam.run === my && !cam.gone) { await sleep(500); try { const n = await get(); if (cam.run === my) im = n; } catch (e) { if (Local.watch) { await sleep(5000); continue; } /* ตัวเฝ้าต้องรอกล้องกลับมาเอง ไม่อย่างนั้นจะไม่เห็นคนที่มาหลังจากนั้น */ if (cam.run === my && !cam.gone) { stopCam(); label(); cam.paint(); say(why(e), 1); } break; } } })();
     };
     const openCam = async (id, name) => {
       let s; try { s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...(id ? { deviceId: { exact: id } } : {}), width: { ideal: 1920 }, height: { ideal: 1080 } } }); } catch (e) { throw E(e && e.name === 'NotFoundError' ? 'ไม่พบเว็บแคมในเครื่องนี้' : e && e.name === 'NotReadableError' ? 'กล้องนี้ถูกโปรแกรมอื่นใช้อยู่' : 'เปิดเว็บแคมไม่ได้ ตรวจว่า Windows อนุญาตให้แอปใช้กล้อง'); }
@@ -465,7 +465,7 @@ async function start() {
   db = await claude.use('db'); document.querySelectorAll('nav a').forEach(a => a.hidden = a.hash === '#login' ? level() > 0 : (NEED[a.hash.slice(1)] || 0) > level()); $('out').hidden = !Local.info.user; $('out').title = Local.info.user; $('out').onclick = async () => { try { await Local.call('/api/logout', {}); } finally { location.hash = 'stock'; location.reload(); } };
   const t = setTimeout(() => say('ยังเชื่อมต่อข้อมูลไม่ได้ กำลังลองต่อ', 1), 10000), dead = e => { clearTimeout(t); say(why(e), 1); }; let gotI, gotS;
   const go = () => { if (!gotI || !gotS) return; const first = !cur; if (first && Local.watch) location.hash = 'shelf'; refresh(); if (first && Local.watch && wat) watcher(); };
-  db.collection('items').onSnapshot(s => { if (!s.metadata.fromCache) clearTimeout(t); else if (s.empty) return; items = Object.fromEntries(s.docs.filter(d => d.data().name).map(d => [d.id, { ...d.data(), code: d.id }])); gotI = 1; go(); }, dead);
+  db.collection('items').onSnapshot(s => { if (!s.metadata.fromCache) clearTimeout(t); else if (s.empty) return; items = Object.assign(Object.create(null), Object.fromEntries(s.docs.filter(d => d.data().name).map(d => [d.id, { ...d.data(), code: d.id }]))); gotI = 1; go(); }, dead);
   if (!admin()) gotS = 1; else db.collection('events').onSnapshot(s => { events = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(e => Array.isArray(e.ch)); if (cur) refresh(); }, () => { }); if (admin()) setInterval(() => { if (!cur) return; badge(); if (cur === 'stock' || cur === 'shelf') refresh(); }, 60000);
   if (admin()) db.collection('shelf').onSnapshot(s => { if (s.metadata.fromCache && s.empty) return; const m = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); conf = m.config || null; last = m.last || null; base0 = m.base || null; wat = m.watch || null; gotS = 1; go(); }, dead);
 }
