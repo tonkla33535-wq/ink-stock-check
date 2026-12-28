@@ -5,7 +5,10 @@
   const logged = (e, c, items) => { const i = items[c.code]; return !i || (i.log || []).some(l => l.at > e.from - GRACE && l.at < e.at + GRACE && (l.k === 'count' || !c.dir || (c.dir < 0 ? l.k === 'out' : l.k === 'in'))); };
   const open = (e, items) => e.ack ? [] : e.ch.filter(c => !logged(e, c, items));
   const missing = (last, items) => last && last.miss ? Object.values(items).filter(i => last.miss[i.code] && last.miss[i.code].streak >= 2 && !(i.counted > last.at)) : [];
-  const lastOk = (w, last) => Math.max(w.since || 0, last && last.auto ? last.at : 0);
+  // ok = เวลาที่ตัวเฝ้าตรวจสำเร็จล่าสุด เก็บแยกไว้เพราะการกดตรวจเองจะเขียนทับผลล่าสุด
+  const autoAt = last => last ? last.ok || (last.auto ? last.at : 0) : 0, lastOk = (w, last) => Math.max(w.since || 0, autoAt(last));
+  /* จำนวนจากการตรวจนับของคนหลังผลตรวจล่าสุด คืน null ถ้าไม่มี moved = ของในช่องเปลี่ยนหลังผลตรวจนั้น จึงรวมรายการที่ลงต่อจากการนับด้วย */
+  const counted = (i, last, moved) => { if (!last || !(i.counted > last.at)) return null; const c = (i.log || []).findLast(l => l.k === 'count'); return !c ? null : moved ? i.qty : c.b; };
   const offline = (w, last, now) => !!(w && w.on) && now - lastOk(w, last) > (w.every * 3 + 5) * 60000;
   /* ความเคลื่อนไหวหน้าชั้น: n = สัดส่วนภาพที่เปลี่ยนจากวินาทีก่อน คืน true ครั้งเดียวเมื่อเคยขยับแล้วนิ่งครบ 3 วินาที */
   const motion = (s, n, t) => { if (n > (s.hot ? .012 : .03)) { s.hot = true; s.at = t; return false; } if (!s.hot || t - s.at < 3000) return false; s.hot = false; return true; };
@@ -24,6 +27,6 @@
     const D = new Map(); for (const m of rows) if (m.k === 'out') { const name = deptName(m.dp), k = name.toLowerCase(), d = D.get(k) || { name, times: 0, n: 0, cost: 0, blank: 0, items: {} }, i = items[m.code], price = i && i.price > 0 ? i.price : 0, x = d.items[m.code] = d.items[m.code] || { code: m.code, name: i ? i.name : m.name || m.code, n: 0, price }; D.set(k, d); d.times++; d.n -= m.d; x.n -= m.d; d.cost -= m.d * price; if (!price) d.blank -= m.d; }
     return [...D.values()].map(d => ({ ...d, items: Object.values(d.items).sort((a, b) => b.n - a.n) })).sort((a, b) => b.cost - a.cost || b.n - a.n);
   };
-  const R = { DAY, PLAN, forecast, runsOut, advice, deptName, depts, GRACE, DIR, logged, open, missing, offline, lastOk, motion };
+  const R = { DAY, PLAN, forecast, runsOut, advice, deptName, depts, GRACE, DIR, logged, open, missing, offline, autoAt, lastOk, counted, motion };
   if (typeof module === 'object') module.exports = R; else g.Rules = R;
 })(this);

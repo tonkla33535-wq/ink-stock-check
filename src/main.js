@@ -10,7 +10,7 @@ const ffmpeg = () => require('ffmpeg-static').replace('app.asar', 'app.asar.unpa
 function page(show, q = '') {
   const w = new BrowserWindow({ width: 1180, height: 860, show, icon: ICON, autoHideMenuBar: true, title: 'Stock Check', backgroundColor: '#ffffff', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, backgroundThrottling: !q } });
   w.webContents.setWindowOpenHandler(({ url: u }) => { if (/^https:\/\//.test(u)) shell.openExternal(u); return { action: 'deny' }; }); w.webContents.on('will-navigate', (e, u) => { if (!u.startsWith(url)) e.preventDefault(); });
-  w.loadURL(url + q); return w;
+  w.loadURL(url + q).catch(e => console.error('page', e.message)); return w;
 }
 // แปลงหน้ารายงานเป็น PDF ทีละงาน ใช้ได้ทั้งจากคอมและมือถือ
 let line = Promise.resolve(); const FOOT = '<div style="width:100%;font-size:11px;text-align:center;color:#444">หน้า <span class="pageNumber"></span> จาก <span class="totalPages"></span></div>';
@@ -18,7 +18,7 @@ const pdf = q => line = line.catch(() => { }).then(async () => {
   const w = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false } }); let t;
   try { return await Promise.race([(async () => { await w.loadURL(url + q); await w.webContents.executeJavaScript('document.fonts.ready.then(() => 1)'); return w.webContents.printToPDF({ pageSize: 'A4', printBackground: true, displayHeaderFooter: true, headerTemplate: '<span></span>', footerTemplate: FOOT, margins: { top: .55, bottom: .65, left: .55, right: .55 } }); })(), new Promise((_, no) => t = setTimeout(no, 45000, new Error('timeout')))]); } finally { clearTimeout(t); w.destroy(); }
 });
-function open() { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); return; } win = page(true); win.on('close', e => { if (!quitting) { e.preventDefault(); win.hide(); } }); win.on('closed', () => win = null); }
+function open() { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); return; } win = page(true); win.webContents.on('render-process-gone', () => setTimeout(() => win && win.webContents.reload(), 1000)); win.on('close', e => { if (!quitting) { e.preventDefault(); win.hide(); } }); win.on('closed', () => win = null); }
 // ตัวเฝ้ากล้องเป็นหน้าต่างซ่อน เปิดปิดตามการตั้งค่า shelf/watch
 let sig = ''; function syncWatch() {
   const w = store.get('shelf/watch'), s = w && w.on ? JSON.stringify([w.since, w.every, w.who, w.src]) : ''; if (s === sig) return; sig = s; if (watcher) { watcher.destroy(); watcher = null; } if (!s) return;

@@ -108,14 +108,14 @@ test('ความเคลื่อนไหวหน้าชั้นปล�
 });
 
 test('อัปเดตทันที: ติดตั้งเมื่อโหลดเสร็จ รอไฟล์ที่ยังไม่พร้อม และไม่ติดตั้งเองถ้าไม่ได้กด', async () => {
-  const wait = ms => new Promise(r => setTimeout(r, ms)), make = (plan, o = {}) => { const u = new (require('events'))(), r = { n: 0, inst: 0 }; u.checkForUpdates = async () => { const s = plan[Math.min(r.n++, plan.length - 1)]; if (s === 'none') return u.emit('update-not-available'); if (s === 'later') { u.emit('error', Object.assign(Error('x'), { code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' })); throw Error('x'); } u.emit('update-available', { version: '9.0.0' }); await wait(5); u.emit('update-downloaded', { version: '9.0.0' }); }; r.m = require('../src/update.js')({ u, on: () => true, lastUse: () => Date.now(), install: () => { r.inst++; return !o.bad; }, retry: 5, tries: 3, delay: 1, ...o }); return r; };
-  let r = make(['ok']); r.m.now(); r.m.now(); await wait(40); assert.deepEqual([r.n, r.inst, r.m.state().busy], [1, 1, true]);
-  r = make(['later', 'later', 'ok']); r.m.now(); await wait(1); assert.match(r.m.state().msg, /เตรียมไม่เสร็จ/); assert(r.m.state().busy); await wait(80); assert.deepEqual([r.n, r.inst], [3, 1]);
-  r = make(['later']); r.m.now(); await wait(80); assert.deepEqual([r.n, r.inst, r.m.state().busy], [4, 0, false]);
-  r = make(['none']); r.m.now(); await wait(20); assert.deepEqual([r.inst, r.m.state()], [0, { msg: 'เป็นเวอร์ชันล่าสุดแล้ว', busy: false }]);
-  r = make(['ok']); await r.m.auto(); r.m.tick(); await wait(20); assert.equal(r.inst, 0); r.m.now(); await wait(20); assert.equal(r.inst, 1); // มีคนใช้อยู่จึงรอ จนกว่าจะกด
-  r = make(['ok'], { idle: 0 }); await r.m.auto(); r.m.tick(); await wait(20); assert.equal(r.inst, 1);
-  r = make(['ok'], { bad: true }); r.m.now(); await wait(40); assert.match(r.m.state().msg, /สำรองข้อมูลก่อนอัปเดตไม่สำเร็จ/); assert(!r.m.state().busy);
+  const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 500 && !f(); i++) await wait(10); }, make = (plan, o = {}) => { const u = new (require('events'))(), r = { n: 0, inst: 0 }; u.checkForUpdates = async () => { const s = plan[Math.min(r.n++, plan.length - 1)]; if (s === 'none') return u.emit('update-not-available'); if (s === 'later') { u.emit('error', Object.assign(Error('x'), { code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' })); throw Error('x'); } u.emit('update-available', { version: '9.0.0' }); await wait(5); u.emit('update-downloaded', { version: '9.0.0' }); }; r.m = require('../src/update.js')({ u, on: () => true, lastUse: () => Date.now(), install: () => { r.inst++; return !o.bad; }, retry: 5, tries: 3, delay: 1, ...o }); return r; };
+  let r = make(['ok']); r.m.now(); r.m.now(); await until(() => r.inst); assert.deepEqual([r.n, r.inst, r.m.state().busy], [1, 1, true]);
+  r = make(['later', 'later', 'ok'], { retry: 300 }); r.m.now(); await wait(1); assert.match(r.m.state().msg, /เตรียมไม่เสร็จ/); assert(r.m.state().busy); await until(() => r.inst); assert.deepEqual([r.n, r.inst], [3, 1]);
+  r = make(['later']); r.m.now(); await until(() => !r.m.state().busy); assert.deepEqual([r.n, r.inst, r.m.state().busy], [4, 0, false]);
+  r = make(['none']); r.m.now(); await until(() => !r.m.state().busy); assert.deepEqual([r.inst, r.m.state()], [0, { msg: 'เป็นเวอร์ชันล่าสุดแล้ว', busy: false }]);
+  r = make(['ok']); await r.m.auto(); r.m.tick(); await wait(20); assert.equal(r.inst, 0); r.m.now(); await until(() => r.inst); assert.equal(r.inst, 1); // มีคนใช้อยู่จึงรอ จนกว่าจะกด
+  r = make(['ok'], { idle: 0 }); await r.m.auto(); r.m.tick(); await until(() => r.inst); assert.equal(r.inst, 1);
+  r = make(['ok'], { bad: true }); r.m.now(); await until(() => !r.m.state().busy); assert.match(r.m.state().msg, /สำรองข้อมูลก่อนอัปเดตไม่สำเร็จ/); assert(!r.m.state().busy);
 });
 
 test('คาดการณ์วันหมด จำนวนที่ควรสั่ง และแจ้ง LINE ก่อนถึงขั้นต่ำ', async () => {
@@ -130,4 +130,24 @@ test('สรุปรายแผนก: รวมชื่อที่เขี
   const G = R.depts(Object.values(items).flatMap(i => i.log.map(l => ({ ...l, code: i.code }))), items); assert.deepEqual(G.map(d => [d.name, d.times, d.n, d.cost, d.blank]), [['บัญชี', 3, 4, 4501.5, 1], ['การเงิน <b>', 1, 1, 1500.5, 0]]); assert.equal(R.deptName('แผนก'), 'แผนก'); assert.equal(R.deptName(' '), 'ไม่ระบุ');
   const h = html({ kind: 'dept', items }); assert(h.includes('4,501.50*') && h.includes('6,002.00*') && h.includes('75.0') && h.includes('ไม่รวมหมึก 1 กล่อง') && !h.includes('<b>')); assert(html({ kind: 'dept', items: {} }).includes('ไม่มีการเบิกในช่วงนี้'));
   for (const [k, i] of Object.entries(items)) st.set('items/' + k, i); assert.deepEqual((await call('GET', '/api/info')).j.depts, ['บัญชี']); assert.equal((await call('GET', '/report?kind=dept')).s, 200); assert.equal((await call('POST', '/api/db', { op: 'update', path: 'items/A', data: { price: -1 } })).s, 400); st.delete('items/B');
+});
+test('ตรวจเองระหว่างเฝ้าไม่ทำให้ขึ้นว่ากล้องหยุด', () => {
+  const R = require('../web/rules.js');
+  const m = 60000, n = 1e12, w = { on: true, since: n - 900 * m, every: 5 };
+  assert.equal(R.offline(w, { at: n, auto: undefined, ok: n - 4 * m }, n), false); assert.equal(R.offline(w, { at: n, ok: n - 60 * m }, n), true); assert.equal(R.offline(w, { at: n - 4 * m, auto: 5 }, n), false);
+});
+test('ยอดที่คนนับจริงใช้แทนเลขของกล้อง', () => {
+  const R = require('../web/rules.js');
+  const i = { qty: 1, counted: 200, log: [{ k: 'count', at: 200, d: -1, b: 2 }, { k: 'out', at: 210, d: -1, b: 1 }] };
+  assert.equal(R.counted(i, { at: 100 }), 2); assert.equal(R.counted(i, { at: 100 }, true), 1); assert.equal(R.counted(i, { at: 300 }), null); assert.equal(R.counted(i, null), null); assert.equal(R.counted({ qty: 1, log: [] }, { at: 1 }), null);
+});
+test('ส่งรายการเดิมซ้ำด้วยจำนวนใหม่ต้องไม่บอกว่าบันทึกแล้ว', () => {
+  st.set('items/DUP', { code: 'DUP', name: 'd', qty: 9, min: 1, cap: 3, log: [] }); const m = { code: 'DUP', k: 'out', n: 2, p: 'ก', dp: 'ข', id: 'dupdup1' };
+  assert.equal(st.move(m), 7); assert.equal(st.move(m), 7); assert.throws(() => st.move({ ...m, n: 3 }), e => e.code === 'dup'); assert.equal(st.get('items/DUP').qty, 7);
+});
+test('ลบรุ่นแล้วประวัติที่เก็บเข้าคลังหายด้วย แต่ไม่กระทบรุ่นที่ชื่อขึ้นต้นเหมือนกัน', () => {
+  for (const c of ['DUP', 'DUP-X']) st.set(`archive/${c}-a1`, { code: c, log: [] }); st.delete('items/DUP'); assert.deepEqual(Object.keys(st.col('archive')).filter(k => k.startsWith('DUP')), ['DUP-X-a1']); st.delete('archive/DUP-X-a1');
+});
+test('ที่อยู่สำหรับมือถือที่ผิดรูปแบบต้องไม่ถูกบันทึก', async () => {
+  for (const base of ['http://pc:99999', 'http://1.2.3.999:80']) assert.equal((await call('POST', '/api/settings', { base })).s, 400);
 });
