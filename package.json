@@ -1,7 +1,7 @@
 {
   "name": "stock-check",
   "productName": "Stock Check",
-  "version": "1.9.3",
+  "version": "1.10.0",
   "description": "โปรแกรมตรวจสต็อกด้วย QR และกล้องวงจรปิด",
   "author": "Stock Check",
   "license": "SEE LICENSE IN LICENSE",

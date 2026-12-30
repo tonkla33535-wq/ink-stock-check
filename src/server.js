@@ -1,6 +1,6 @@
 // เว็บเซิร์ฟเวอร์ในวงเน็ตภายใน: คอมเครื่องที่ติดตั้งเป็นผู้ดูแล เครื่องอื่นเบิกและรับเข้าได้เลย ส่วนหลังบ้านต้องล็อกอิน
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
-const { fail } = require('./store.js'), { okUrl, find, discover } = require('./camera.js'), line = require('./line.js'), { count } = require('./count.js'), report = require('./report.js'), Rules = require('../web/rules.js'), { Auth, KEEP } = require('./auth.js'), { Ptz } = require('./ptz.js'), visits = require('./visits.js');
+const { fail } = require('./store.js'), { okUrl, find, discover } = require('./camera.js'), line = require('./line.js'), { count } = require('./count.js'), report = require('./report.js'), Rules = require('../web/rules.js'), { Auth, KEEP } = require('./auth.js'), { Ptz } = require('./ptz.js'), visits = require('./visits.js'), { Checks } = require('./checks.js');
 const WEB = path.join(__dirname, '..', 'web'), MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', txt: 'text/plain; charset=utf-8', png: 'image/png' };
 const CSP = "default-src 'self'; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const SECRETS = ['rtsp', 'line', 'claude', 'onvif'];
@@ -22,15 +22,18 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
   const need = w => w.u ? fail('forbidden', 'บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้', 403) : fail('login', 'เข้าสู่ระบบก่อน', 403);
   // ชื่อแผนกที่เคยใช้ตั้งแต่ 2 ครั้ง ช่วยให้คนเบิกเลือกชื่อเดิมแทนการพิมพ์ต่างกัน
   const usual = () => Rules.depts(Object.entries(store.col('items')).flatMap(([code, i]) => (i.log || []).map(m => ({ ...m, code }))), {}).filter(d => d.times > 1 && d.name !== 'ไม่ระบุ').sort((a, b) => b.times - a.times).slice(0, 40).map(d => d.name);
+  const checks = new Checks(store), note = (p, op) => { try { checks.note(p, op); } catch (e) { console.error('checks', e.message); } }; // จดประวัติไม่ได้ต้องไม่ทำให้การตรวจล้ม
   const api = {
     'GET /api/info': (_, w) => ({ admin: w.lv > 1, view: w.lv > 0, local: w.local, user: w.u, base: base(), version, rtsp: !!cfg().rtsp, claude: !!cfg().claude, depts: usual() }),
     'GET /api/docs': (u, w) => {
       const c = u.searchParams.get('c'); if (!/^(items|archive|examples|events|shelf|visits)$/.test(c)) throw fail('invalid_argument'); if (w.lv < (c === 'items' ? 0 : c === 'archive' ? 1 : 2)) throw need(w);
       const docs = store.col(c); if (c === 'items') { const n = Date.now(), p = plan(); for (const k in docs) docs[k].fc = Rules.forecast(docs[k], n, p); } if (c === 'items' && !w.lv) for (const k in docs) { const { code, name, color, qty, min, cap, fc } = docs[k]; docs[k] = { code, name, color, qty, min, cap, fc }; } return { docs }; // ไม่ส่งชื่อผู้เบิกให้คนที่ไม่ได้ล็อกอิน
     },
+    'GET /api/checks': (u, w) => { if (!w.lv) throw need(w); const n = k => { const v = u.searchParams.get(k); return v ? +v : NaN; }; return { rows: checks.list(n('from'), n('to')) }; },
+    'ADMIN POST /api/checks-clear': () => { checks.purge(Infinity); return {}; },
     'POST /api/move': (_, __, b) => ({ b: store.move(b) }),
     'ADMIN POST /api/db': (_, __, b) => {
-      const { op, path: p, data } = b; if (op === 'get') return { data: store.get(p) }; if (op === 'set') { if (data && /^items\//.test(p)) store.item(data, true); store.set(p, data); } else if (op === 'update') store.update(p, data); else if (op === 'delete') store.delete(p); else if (op === 'acquire') return { acquired: store.acquire(store.check(p), String(b.holder), b.ttlMs) }; else throw fail('invalid_argument'); return {};
+      const { op, path: p, data } = b; if (op === 'get') return { data: store.get(p) }; if (op === 'set') { if (data && /^items\//.test(p)) store.item(data, true); store.set(p, data); note(p, op); } else if (op === 'update') { store.update(p, data); note(p, op); } else if (op === 'delete') store.delete(p); else if (op === 'acquire') return { acquired: store.acquire(store.check(p), String(b.holder), b.ttlMs) }; else throw fail('invalid_argument'); return {};
     },
     'LOCAL POST /api/place': async (_, __, b) => {
       if (!place) throw fail('place', 'เวอร์ชันนี้ย้ายที่เก็บข้อมูลไม่ได้'); if (b.drop) { place.drop(); return settings(); } if (b.go) return { to: await place.move(b.dir, { use: b.use === true }) };
@@ -79,7 +82,7 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
       res.writeHead(200, { 'content-type': MIME[f.split('.').pop()] || 'application/octet-stream', 'cache-control': 'no-cache' }); res.end(d);
     } catch (e) { if (!e.status) console.error(e.message); if (!res.headersSent) json(e.status || 500, { code: e.code || 'error', th: e.th || undefined }); else res.end(); }
   });
-  const tidy = () => { try { visits.purge(store); } catch (e) { console.error('visits', e.message); } }; tidy(); const tidyT = setInterval(tidy, 60000); tidyT.unref();
+  const tidy = () => { try { visits.purge(store); } catch (e) { console.error('visits', e.message); } try { checks.purge(); } catch (e) { console.error('checks', e.message); } }; tidy(); const tidyT = setInterval(tidy, 60000); tidyT.unref();
   const notifier = new line.Notifier(store, cfg); camera.use(cfg().rtsp || '');
   return { srv, cfg, base, state, notifier, listen: () => new Promise((ok, no) => { srv.once('error', no); srv.listen(port, '0.0.0.0', () => { notifier.start(); ok(srv.address().port); }); }), close: () => { clearInterval(beat); clearInterval(tidyT); notifier.stop(); ptz.stop().catch(() => { }); camera.stop(); clients.forEach(r => r.end()); srv.close(); srv.closeAllConnections(); } };
 }
