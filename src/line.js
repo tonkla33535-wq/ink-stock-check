@@ -7,15 +7,15 @@ const when = t => new Date(t).toLocaleString('th-TH', { day: 'numeric', month: '
 const ON = { move: true, low: true, ev: true, miss: false, off: false }, KD = { in: 'รับเข้า', out: 'เบิก', count: 'ตรวจนับ' };
 /* ตัดสินว่ามีเรื่องใหม่อะไรต้องแจ้ง done = เรื่องที่แจ้งไปแล้ว เรื่องที่จบแล้วถูกถอดออกเพื่อให้แจ้งใหม่ได้เมื่อเกิดซ้ำ */
 function decide(done, { items, events, shelf }, now = Date.now(), on = ON, since = now, plan = {}) {
-  const cur = {}; if (on.move) for (const [code, i] of Object.entries(items)) for (const m of i.log || []) if (m.at > since && now - m.at < 2 * 864e5) cur[`mv:${code}/${m.id}`] = `${i.name} ${KD[m.k] || m.k} ${m.k === 'count' ? 'ได้ ' + m.b : Math.abs(m.d) + ' เหลือ ' + m.b} กล่อง โดย ${m.p}${m.dp ? ' แผนก' + m.dp.replace(/^แผนก/, '') : ''}`;
+  const cur = {}, last = Rules.sum(shelf, items); if (on.move) for (const [code, i] of Object.entries(items)) for (const m of i.log || []) if (m.at > since && now - m.at < 2 * 864e5) cur[`mv:${code}/${m.id}`] = `${i.name} ${KD[m.k] || m.k} ${m.k === 'count' ? 'ได้ ' + m.b : Math.abs(m.d) + ' เหลือ ' + m.b} กล่อง โดย ${m.p}${m.dp ? ' แผนก' + m.dp.replace(/^แผนก/, '') : ''}`;
   if (on.low) for (const i of Object.values(items)) { // เหลือถึงขั้นต่ำ หรือคาดว่าจะหมดก่อนของที่สั่งมาถึง เรื่องหลังมีช่วงเผื่อกันแจ้งซ้ำเมื่อตัวเลขแกว่ง
     const f = Rules.forecast(i, now, plan), k = 'run:' + i.code, lead = plan.lead || Rules.PLAN.lead;
     if (f.low) cur['low:' + i.code] = `${i.name} เหลือ ${i.qty} (ขั้นต่ำ ${i.min}) ` + (f.order ? Rules.advice(f, i.qty) : 'ควรสั่งซื้อ');
     else if (f.need || (f.days <= lead * 1.3 && (done || []).includes(k))) cur[k] = `${i.name} เหลือ ${i.qty} ${Rules.advice(f, i.qty)}`;
   }
   if (on.ev) for (const [id, e] of Object.entries(events)) if (Array.isArray(e.ch) && now > e.at + Rules.GRACE && now - e.at < 2 * 864e5) { const o = Rules.open(e, items); if (o.length) cur['ev:' + id] = `${o.map(c => (items[c.code] ? items[c.code].name : c.code) + ' ' + Rules.DIR[c.dir]).join(', ')} เมื่อ ${when(e.at)} แต่ไม่พบรายการเบิกหรือรับเข้า`; }
-  if (on.miss) for (const i of Rules.missing(shelf.last, items)) cur['miss:' + i.code] = `${i.name} ยอดไม่ตรง ระบบมี ${shelf.last.miss[i.code].qty} กล้องเห็น ${shelf.last.miss[i.code].n}`;
-  if (on.off && Rules.offline(shelf.watch, shelf.last, now)) cur.off = `กล้องไม่ได้ตรวจชั้นตั้งแต่ ${when(Rules.lastOk(shelf.watch, shelf.last))}`;
+  if (on.miss) for (const i of Rules.missing(last, items)) cur['miss:' + i.code] = `${i.name} ยอดไม่ตรง ระบบมี ${last.miss[i.code].qty} กล้องเห็น ${last.miss[i.code].n}`;
+  if (on.off && Rules.offline(shelf.watch, last, now)) cur.off = `กล้องไม่ได้ตรวจชั้นตั้งแต่ ${when(Rules.lastOk(shelf.watch, last))}`;
   const keep = (done || []).filter(k => k in cur), fresh = []; let size = 0; for (const k of Object.keys(cur)) if (!keep.includes(k)) { size += cur[k].length + 3; if (fresh.length && size > 4500) break; fresh.push(k); } // LINE รับข้อความยาวจำกัด ที่เหลือส่งรอบถัดไป
   return { keep, fresh, text: fresh.map(k => '• ' + cur[k]).join('\n') };
 }

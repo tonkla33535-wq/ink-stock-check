@@ -29,6 +29,15 @@
     const D = new Map(); for (const m of rows) if (m.k === 'out') { const name = deptName(m.dp), k = name.toLowerCase(), d = D.get(k) || { name, times: 0, n: 0, cost: 0, blank: 0, items: {} }, i = items[m.code], price = i && i.price > 0 ? i.price : 0, x = d.items[m.code] = d.items[m.code] || { code: m.code, name: i ? i.name : m.name || m.code, n: 0, price }; D.set(k, d); d.times++; d.n -= m.d; x.n -= m.d; d.cost -= m.d * price; if (!price) d.blank -= m.d; }
     return [...D.values()].map(d => ({ ...d, items: Object.values(d.items).sort((a, b) => b.n - a.n) })).sort((a, b) => b.cost - a.cost || b.n - a.n);
   };
-  const R = { DAY, PLAN, forecast, runsOut, advice, deptName, depts, GRACE, DIR, logged, open, near, missing, offline, autoAt, lastOk, counted, motion };
+  /* กล้องตัวเดียวดูได้หลายชั้น แต่ละชั้นมีเอกสารชุดของตัวเอง ชั้นแรกใช้ชื่อเดิม (config last base) ชั้นถัดไปต่อท้าย -2 -3 */
+  const viewOf = i => i.view || '', views = shelf => { const V = Object.keys(shelf).map(k => /^config(-\d+)?$/.exec(k)).filter(Boolean).map(m => ({ id: m[1] || '', no: m[1] ? +m[1].slice(1) : 1 })).sort((a, b) => a.no - b.no); return (V.length ? V : [{ id: '', no: 1 }]).map(v => { const conf = shelf['config' + v.id] || null; return { ...v, conf, last: shelf['last' + v.id] || null, name: conf && conf.name || `ชั้น ${v.no}` }; }); };
+  const ready = (v, items) => !!(v.conf && v.conf.ref && !v.conf.sim) && Object.values(items).some(i => i.rect && viewOf(i) === v.id);
+  // รวมผลตรวจของทุกชั้นเป็นผลเดียว ok ใช้ชั้นที่ตรวจไว้นานที่สุด ชั้นไหนตรวจไม่ได้จะได้รู้
+  const sum = (shelf, items) => {
+    const V = views(shelf); if (V.length < 2) return V[0].last; const L = V.filter(v => v.last && v.last.v === 3), R_ = V.filter(v => ready(v, items)); if (!L.length) return null; const seen = {}, miss = {};
+    for (const v of L) for (const i of Object.values(items)) if (viewOf(i) === v.id) { if (v.last.seen[i.code]) seen[i.code] = v.last.seen[i.code]; if (v.last.miss[i.code] && !(i.counted > v.last.at)) miss[i.code] = v.last.miss[i.code]; }
+    const n = Object.values(miss).filter(m => m.streak >= 2).length; return { v: 3, at: Math.max(...L.map(v => v.last.at)), ok: R_.length ? Math.min(...R_.map(v => autoAt(v.last))) : 0, seen, miss, msg: n ? `พบยอดไม่ตรง ${n} รุ่น` : 'ภาพตรงกับยอดในระบบ' };
+  };
+  const R = { viewOf, views, ready, sum, DAY, PLAN, forecast, runsOut, advice, deptName, depts, GRACE, DIR, logged, open, near, missing, offline, autoAt, lastOk, counted, motion };
   if (typeof module === 'object') module.exports = R; else g.Rules = R;
 })(this);

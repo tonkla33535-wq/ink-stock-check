@@ -44,5 +44,28 @@ class Ptz {
     return this.run(async () => { const c = await this.open(url), arm = () => { clearTimeout(this.t); this.t = setTimeout(() => this.stop().catch(() => { }), HOLD); }; if (this.dir === dir) return arm(); const N = 'http://www.onvif.org/ver20/ptz/wsdl', [x, y] = DIR[dir]; arm(); this.dir = dir; try { await this.soap(c, c.ptz, `<ContinuousMove xmlns="${N}"><ProfileToken>${esc(c.token)}</ProfileToken><Velocity><PanTilt x="${x * .5}" y="${y * .5}" xmlns="http://www.onvif.org/ver10/schema"/></Velocity></ContinuousMove>`, N + '/ContinuousMove'); } finally { arm(); } });
   }
   stop() { return this.run(async () => { clearTimeout(this.t); const c = this.cam; if (!c || !this.dir) return; const N = 'http://www.onvif.org/ver20/ptz/wsdl'; for (let i = 0; ; i++) try { await this.soap(c, c.ptz, `<Stop xmlns="${N}"><ProfileToken>${esc(c.token)}</ProfileToken><PanTilt>true</PanTilt><Zoom>true</Zoom></Stop>`, N + '/Stop'); this.dir = ''; return; } catch (e) { if (i > 1) { this.dir = ''; throw e; } } }); }
+  /* ตำแหน่งที่จำไว้: ใช้ preset ของกล้องเป็นหลัก และเก็บพิกัดสำรองไว้ถ้ากล้องบอกได้ */
+  ask(c, op, body = '') { const N = 'http://www.onvif.org/ver20/ptz/wsdl'; return this.soap(c, c.ptz, `<${op} xmlns="${N}"><ProfileToken>${esc(c.token)}</ProfileToken>${body}</${op}>`, N + '/' + op); }
+  async where(c) { // คืน null ถ้ากล้องไม่บอกตำแหน่ง
+    let x; try { x = await this.ask(c, 'GetStatus'); } catch { return null; } const p = all(first(x, 'Position'), 'PanTilt')[0], g = k => p ? parseFloat((new RegExp(`(?:^|\\s)${k}="([^"]+)"`).exec(p.a) || [])[1]) : NaN, o = { x: g('x'), y: g('y') };
+    return Number.isFinite(o.x) && Number.isFinite(o.y) ? { ...o, busy: /MOVING/i.test(first(x, 'MoveStatus')) } : null;
+  }
+  save(url, name, old) {
+    return this.run(async () => {
+      const c = await this.open(url), at = await this.where(c), set = async t => un(first(await this.ask(c, 'SetPreset', `<PresetName>${esc(name)}</PresetName>` + (t ? `<PresetToken>${esc(t)}</PresetToken>` : '')), 'PresetToken')) || t || ''; let p = '';
+      try { p = await set(old); } catch { if (old) try { p = await set(''); } catch { } }
+      if (!p && !at) throw no('กล้องรุ่นนี้ไม่เปิดให้โปรแกรมจำตำแหน่ง จึงดูได้ทีละชั้น'); return { ...(p ? { p } : {}), ...(at ? { x: at.x, y: at.y } : {}) };
+    });
+  }
+  go(url, { p, x, y }, tick = 700) { // รอจนกล้องหยุดที่ตำแหน่งนั้นจึงคืนค่า
+    return this.run(async () => {
+      const c = await this.open(url), xy = Number.isFinite(x) && Number.isFinite(y), t0 = Date.now(), wait = () => new Promise(r => setTimeout(r, tick)); let sent = false;
+      if (p) try { await this.ask(c, 'GotoPreset', `<PresetToken>${esc(p)}</PresetToken>`); sent = true; } catch (e) { if (!xy) throw no('กล้องไปตำแหน่งที่จำไว้ไม่ได้ ตำแหน่งอาจถูกลบในแอปของกล้อง ให้จำตำแหน่งใหม่'); }
+      if (!sent) await this.ask(c, 'AbsoluteMove', `<Position><PanTilt x="${+x}" y="${+y}" xmlns="http://www.onvif.org/ver10/schema"/></Position>`);
+      let o = null, same = 0; for (let n = 0; n < 28; n++) { await wait(); const a = await this.where(c); if (!a) { if (n >= 7) break; continue; } same = o && !a.busy && Math.abs(a.x - o.x) + Math.abs(a.y - o.y) < .002 ? same + 1 : 0; o = a; if (same >= 3 && n >= 5) break; } // บางรุ่นตอบช้า จึงรออย่างน้อยราว 4 วินาทีเสมอ
+      if (xy && o && Math.hypot(o.x - x, o.y - y) > .15) throw no('กล้องหมุนไปไม่ถึงตำแหน่งที่จำไว้ ดูว่ามีอะไรขวางกล้องไหม');
+    });
+  }
+  forget(url, p) { return this.run(async () => { await this.ask(await this.open(url), 'RemovePreset', `<PresetToken>${esc(p)}</PresetToken>`); }); }
 }
 module.exports = { Ptz };
