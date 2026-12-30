@@ -233,5 +233,7 @@ test('กรอบช่องเอียง: กล่องครอบ ม�
   const q = [[.2, .1], [.6, .2], [.7, .6], [.3, .5]], r = V.frame(q), old = [.2, .1, .4, .3]; near(r.slice(0, 4), [.2, .1, .5, .5]); assert.deepEqual(V.corners(r), q); near(V.corners(old).flat(), [.2, .1, .6, .1, .6, .4, .2, .4]);
   const f = V.into(r), g = V.into(old); near(f(0, 0), q[0]); near(f(1, 0), q[1]); near(f(1, 1), q[2]); near(f(0, 1), q[3]); near(g(.5, .5), [.4, .25]); near(V.wide(old)(0, 1), [.192, .418]);
   assert(V.within(r, .45, .35)); assert(!V.within(r, .22, .45)); assert(!V.within(r, .68, .15)); assert(V.within(old, .22, .39)); assert(!V.within(old, .19, .2));
+  assert(Math.abs(V.size(old) - .12) < 1e-9); assert(Math.abs(V.size(r) - .15) < 1e-6); // พื้นที่กรอบ ใช้ปรับขนาดต่อชิ้นเมื่อแก้กรอบ
+  assert.deepEqual(V.estimate(.05, 3, .014, .27, .013), [1, 'low']); assert.deepEqual(V.estimate(.02, 3, .016, null, 0), [0, 'empty']); assert.deepEqual(V.estimate(.71, 3, .27, .27, .15), [1, 'has']);
   const P = V.spots(null, 480, 270, r, 3); assert.equal(P.length, 6); for (let i = 0; i < 6; i += 2) assert(V.within(r, P[i], P[i + 1]));
 });

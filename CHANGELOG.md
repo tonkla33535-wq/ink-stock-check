@@ -2,6 +2,12 @@
 
 ดาวน์โหลดไฟล์ติดตั้งของแต่ละเวอร์ชันได้ที่หน้า [Releases](https://github.com/tonkla33535-wq/ink-stock-check/releases)
 
+## [1.9.3](https://github.com/tonkla33535-wq/ink-stock-check/releases/tag/v1.9.3) (30 ธ.ค. 2569)
+
+### แก้ไข
+- หมึกสีเข้มในช่องมืดถูกนับเป็น 0 ชิ้นทั้งที่เห็นในภาพ
+- ปรับกรอบช่องแล้วขนาดหมึกที่เคยสอนไว้หายไป ทำให้กลับไปนับแบบคร่าว ๆ
+
 ## [1.9.2](https://github.com/tonkla33535-wq/ink-stock-check/releases/tag/v1.9.2) (30 ธ.ค. 2569)
 
 ### เพิ่มใหม่

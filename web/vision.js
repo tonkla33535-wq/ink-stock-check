@@ -95,6 +95,13 @@ const Vision = (() => {
     const [q, H] = refine(L[2][2], L[2][3], L[2][0], L[2][1], R[0][1], 8, 2, 8), P = [[0, 0], [1, 0], [1, 1], [0, 1]].map(p => mul(H, ...p)), t = Math.max(...P.map((p, i) => Math.hypot(p[0] - (i === 1 || i === 2), (p[1] - (i > 1)) * r)));
     return { H, score: q, shift: t, quad: P, sane: convex(P) };
   }
+  // ก้อนที่ต่างชัดและติดกันก้อนใหญ่สุดในช่อง (สัดส่วนของช่อง) ของสีเข้มในช่องมืดเห็นได้แค่บางส่วน แต่ยังเป็นก้อน ไม่ใช่เส้นบาง
+  function lump(ch, at, a, b, c, d) {
+    const W = c - a, H = d - b, G = new Uint8Array(W * H); let best = 0; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) G[y * W + x] = ch[at(x + a, y + b)];
+    for (let k = 0; k < G.length; k++) if (G[k]) { const Q = [k]; let n = 0, x0 = W, x1 = 0, y0 = H, y1 = 0; G[k] = 0; while (Q.length) { const i = Q.pop(), x = i % W, y = i / W | 0; n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); for (const j of [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < G.length && G[j]) { G[j] = 0; Q.push(j); } } if (Math.min(x1 - x0, y1 - y0) >= 3 && n >= 20 && n / (x1 - x0 + 1) / (y1 - y0 + 1) > .35) best = Math.max(best, n / G.length); }
+    return best;
+  }
+  const size = r => { const q = corners(r); return Math.abs(q.reduce((s, p, i) => { const n = q[(i + 1) % 4]; return s + p[0] * n[1] - n[0] * p[1]; }, 0)) / 2; }; // พื้นที่ของกรอบ
   function analyse(cur, ref, rects) { // cur ต้องจัดตำแหน่งมาแล้ว
     const w = ref.width, h = ref.height, A = px(ref), B = px(cur), inn = cur.inside || new Uint8Array(w * h).fill(1), mask = new Uint8Array(w * h);
     const R = rects.map(([x, y, rw, rh]) => [Math.round(x * w), Math.round(y * h), Math.min(w, Math.round((x + rw) * w)), Math.min(h, Math.round((y + rh) * h))]);
@@ -117,14 +124,14 @@ const Vision = (() => {
     const ch = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x, X = Math.max(0, Math.min(gw - 1.001, (x + .5) * gw / w - .5)), Y = Math.max(0, Math.min(gh - 1.001, (y + .5) * gh / h - .5)); let s = 0; for (let c = 0; c < 3; c++) s += (lp[i * 3 + c] - at(G[c], gw, gh, X, Y)) ** 2; ch[i] = inn[i] && Math.sqrt(s) > 15 ? 1 : 0; if (!mask[i] && inn[i]) { on++; o += ch[i]; } }
     // ตัดจุดเล็กและขอบบาง ๆ ที่เหลือจากการวางภาพทับ
     const den = box(Float32Array.from(ch), w, h, 2); for (let i = 0; i < ch.length; i++) ch[i] = den[i] > .6 ? 1 : 0;
-    const fill = [], seen = [], area = []; for (const [j, [a, b, c, d]] of R.entries()) {
+    const fill = [], seen = [], area = [], blob = []; for (const [j, [a, b, c, d]] of R.entries()) {
       const at = spot[j], H = d - b, t = b + Math.round(H * .2), need = Math.max(5, H * .1); let n = 0, s = 0; for (let y = b; y < d; y++) for (let x = a; x < c; x++) s += inn[at(x, y)]; seen.push(s / H / (c - a));
-      for (let x = a; x < c; x++) { let run = 0, best = 0; for (let y = t; y < d; y++) { run = ch[at(x, y)] ? run + 1 : 0; if (run > best) best = run; } if (best >= need) n++; } fill.push(n / (c - a)); let k = 0; for (let y = b; y < d; y++) for (let x = a; x < c; x++) k += ch[at(x, y)]; area.push(k / H / (c - a));
+      for (let x = a; x < c; x++) { let run = 0, best = 0; for (let y = t; y < d; y++) { run = ch[at(x, y)] ? run + 1 : 0; if (run > best) best = run; } if (best >= need) n++; } fill.push(n / (c - a)); let k = 0; for (let y = b; y < d; y++) for (let x = a; x < c; x++) k += ch[at(x, y)]; area.push(k / H / (c - a)); blob.push(lump(ch, at, a, b, c, d));
     }
-    const k = (fit[0][0] + fit[1][0] + fit[2][0]) / 3; return { ok: k > .33 && k < 3 && (on < w * h * .04 || o / on < .35), outside: on ? o / on : 0, fill, seen, area, ch };
+    const k = (fit[0][0] + fit[1][0] + fit[2][0]) / 3; return { ok: k > .33 && k < 3 && (on < w * h * .04 || o / on < .35), outside: on ? o / on : 0, fill, seen, area, blob, ch };
   }
   // unit = พื้นที่ต่อหนึ่งชิ้นที่จำไว้ (ใช้ได้แม้ซ้อนหลายชั้น) ถ้ายังไม่มีเดาจากความกว้าง
-  function estimate(fill, cap, area, unit) { let n = unit > .003 && area != null ? Math.round(area / unit) : Math.min(cap, Math.round(fill * cap)); if (!n && fill > .08) n = 1; return [n, !n ? 'empty' : fill < .45 && n < cap ? 'low' : 'has']; }
+  function estimate(fill, cap, area, unit, blob) { let n = unit > .003 && area != null ? Math.round(area / unit) : Math.min(cap, Math.round(fill * cap)); if (!n && (fill > .08 || blob > .006)) n = 1; return [n, !n ? 'empty' : fill < .45 && n < cap ? 'low' : 'has']; }
   /* วางจุดนับ n จุดให้กระจายตามก้อนของที่เห็นในช่อง (ค่าประมาณ ใช้ช่วยดู) คืน [x,y,...] เป็นสัดส่วนของภาพชั้น */
   function spots(ch, w, h, r, n) {
     if (!(n > 0)) return []; const P = [], a = Math.round(r[0] * w), b = Math.round(r[1] * h), c = Math.min(w, Math.round((r[0] + r[2]) * w)), d = Math.min(h, Math.round((r[1] + r[3]) * h));
@@ -150,5 +157,5 @@ const Vision = (() => {
     for (const [, x, y] of C.slice(0, 6)) for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const v = at(x + i, y + j, 1); if (v > best[0]) best = [v, x + i, y + j]; }
     return { s: best[0], x: best[1] / w, y: best[2] / h };
   }
-  return { VW, mk, convex, aspect, rectify, slot, align, locate, analyse, estimate, spots, moved, offset, corners, frame, into, wide, within };
+  return { VW, mk, convex, aspect, rectify, slot, align, locate, analyse, estimate, spots, moved, offset, corners, frame, into, wide, within, size };
 })();
