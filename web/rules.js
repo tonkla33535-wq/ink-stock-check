@@ -32,12 +32,14 @@
   /* กล้องตัวเดียวดูได้หลายชั้น แต่ละชั้นมีเอกสารชุดของตัวเอง ชั้นแรกใช้ชื่อเดิม (config last base) ชั้นถัดไปต่อท้าย -2 -3 */
   const viewOf = i => i.view || '', views = shelf => { const V = Object.keys(shelf).map(k => /^config(-\d+)?$/.exec(k)).filter(Boolean).map(m => ({ id: m[1] || '', no: m[1] ? +m[1].slice(1) : 1 })).sort((a, b) => a.no - b.no); return (V.length ? V : [{ id: '', no: 1 }]).map(v => { const conf = shelf['config' + v.id] || null; return { ...v, conf, last: shelf['last' + v.id] || null, name: conf && conf.name || `ชั้น ${v.no}` }; }); };
   const ready = (v, items) => !!(v.conf && v.conf.ref && !v.conf.sim) && Object.values(items).some(i => i.rect && viewOf(i) === v.id);
+  // จุดพักกล้อง: ชั้นแรกที่ตั้งตำแหน่งแล้วแต่ไม่มีช่องหมึก และมีชั้นอื่นให้ตรวจ
+  const rest = (shelf, items) => { const [v, ...o] = views(shelf); return v.conf && v.conf.ref && !v.conf.sim && v.conf.pos && !ready(v, items) && o.some(x => ready(x, items)) ? v : null; };
   // รวมผลตรวจของทุกชั้นเป็นผลเดียว ok ใช้ชั้นที่ตรวจไว้นานที่สุด ชั้นไหนตรวจไม่ได้จะได้รู้
   const sum = (shelf, items) => {
     const V = views(shelf); if (V.length < 2) return V[0].last; const L = V.filter(v => v.last && v.last.v === 3), R_ = V.filter(v => ready(v, items)); if (!L.length) return null; const seen = {}, miss = {};
     for (const v of L) for (const i of Object.values(items)) if (viewOf(i) === v.id) { if (v.last.seen[i.code]) seen[i.code] = v.last.seen[i.code]; if (v.last.miss[i.code] && !(i.counted > v.last.at)) miss[i.code] = v.last.miss[i.code]; }
     const n = Object.values(miss).filter(m => m.streak >= 2).length; return { v: 3, at: Math.max(...L.map(v => v.last.at)), ok: R_.length ? Math.min(...R_.map(v => autoAt(v.last))) : 0, seen, miss, msg: n ? `พบยอดไม่ตรง ${n} รุ่น` : 'ภาพตรงกับยอดในระบบ' };
   };
-  const R = { viewOf, views, ready, sum, DAY, PLAN, forecast, runsOut, advice, deptName, depts, GRACE, DIR, logged, open, near, missing, offline, autoAt, lastOk, counted, motion };
+  const R = { viewOf, views, ready, rest, sum, DAY, PLAN, forecast, runsOut, advice, deptName, depts, GRACE, DIR, logged, open, near, missing, offline, autoAt, lastOk, counted, motion };
   if (typeof module === 'object') module.exports = R; else g.Rules = R;
 })(this);

@@ -256,3 +256,7 @@ test('ประวัติการตรวจ: เก็บทุกรอบ
   assert.deepEqual((await pic(n + 1)).j, { img, marks: { A: { r: [0, 0, 1, 1], p: [.5, .5] }, ZZ: { r: [0, 0, 1, 1], p: [] } } }); await db({ op: 'update', path: 'shelf/last', data: { seen: { A: { n: 2, by: 'user', pts: [.1, .1, .2, .2] } } } }); assert.equal((await pic(n + 1)).j.marks.A.p.length, 4); for (const v of ['../x', '-9']) assert.equal((await pic(n + 1, v)).s, 404); if (N) assert.equal((await N.get('/api/check?at=' + (n + 1))).status, 403);
   new Checks(st).purge(n + 29 * D); assert.equal(F(), 1); new Checks(st).purge(n + 31 * D); assert.equal(F(), 0); assert.equal((await pic(n + 1)).s, 404); assert.deepEqual((await get()).map(r => r.pic), [0, 0]); await put(n + 2, '', { A: { n: 1 } }, { img }); assert.equal(F(), 1); assert.equal((await call('POST', '/api/checks-clear', {})).s, 200); assert.equal(F(), 0); assert.equal((await get()).length, 0); for (const k of ['config', 'config-2', 'last', 'last-2']) st.delete('shelf/' + k);
 });
+test('จุดพักกล้อง: เฉพาะชั้นแรกที่ไม่มีช่องหมึกและมีชั้นอื่นให้ตรวจ', () => {
+  const R = require('../web/rules.js'), c = { ref: 'x', pos: { look: 'y' } }, A = { a: { rect: [0, 0, 1, 1], view: '-2' } }, S = { config: c, 'config-2': c };
+  assert.equal(R.rest(S, A).id, ''); assert.equal(R.rest(S, { ...A, b: { rect: [0, 0, 1, 1] } }), null); assert.equal(R.rest({ config: c }, {}), null); assert.equal(R.rest(S, {}), null); assert.equal(R.rest({ ...S, config: { ref: 'x' } }, A), null);
+});
