@@ -9,7 +9,7 @@ function httpDigest(c, at) { // RFC 7616
   return `Digest username=${q(c.user)}, realm=${q(k.realm || '')}, nonce=${q(k.nonce)}, uri=${q(uri)}, response="${res}"` + (k.algorithm ? `, algorithm=${k.algorithm.replace(/[^\w-]/g, '')}` : '') + (k.opaque ? `, opaque=${q(k.opaque)}` : '') + (qop ? `, qop=auth, nc=${nc}, cnonce="${cn}"` : '');
 }
 class Ptz {
-  constructor(ports = PORTS) { this.ports = ports; this.url = ''; this.q = Promise.resolve(); this.reset(); }
+  constructor(ports = PORTS) { this.ports = ports; this.url = ''; this.moves = 0; this.last = null; this.q = Promise.resolve(); this.reset(); }
   reset() { clearTimeout(this.t); this.cam = null; this.dir = ''; this.bad = null; }
   async soap(c, at, body, action, signed = true) { // ลงชื่อได้หลายแบบตามรุ่นกล้อง จำแบบที่ผ่านไว้ใช้ต่อ
     const op = action.split('/').pop();
@@ -21,7 +21,7 @@ class Ptz {
         const ask = challenge(r.headers.get('www-authenticate')); if (mode && ask) { const fresh = mode.k !== 'http' || (!again && (!h.authorization || ask.stale === 'true' || ask.nonce !== c.ask.nonce)); c.ask = { ...ask, nc: 0 }; if (fresh) { if (mode.k === 'http') again = 1; c.m = c.modes.length - 1; continue; } } else if (mode && mode.k === 'wsse' && c.m < c.modes.length - 2) { c.m++; continue; }
         throw Object.assign(no(`กล้องไม่รับรหัสผ่านสำหรับสั่งหมุน บางรุ่นใช้รหัสคนละตัวกับที่ใช้ดูภาพ (${op} ${r.status} ${ask ? 'digest' : 'token'})`), { login: true });
       }
-      if (!r.ok || /<(?:[\w.-]+:)?Fault[\s>]/.test(x)) throw no(`${NOPE} (${op} ${r.status})`); return x;
+      if (!r.ok || /<(?:[\w.-]+:)?Fault[\s>]/.test(x)) { const why = (/ter:(\w{3,40})/g.exec(x.replace(/ter:(Sender|Receiver)\b/g, '')) || [])[1]; throw Object.assign(no(`${NOPE} (${op} ${r.status}${why ? ' ' + why : ''})`), { fault: `${op} ${r.status}${why ? ' ' + why : ''}` }); } return x;
     }
   }
   async open(url, again) {
@@ -41,7 +41,7 @@ class Ptz {
   probe(url, again) { return this.run(() => this.open(url, again)); }
   move(url, dir) { // หยุดเองเมื่อไม่มีคำสั่งต่อเนื่อง กันกล้องหมุนค้างถ้าหน้าจอหรือเน็ตหลุด
     if (!Object.hasOwn(DIR, dir)) throw no('ทิศไม่ถูกต้อง');
-    return this.run(async () => { const c = await this.open(url), arm = () => { clearTimeout(this.t); this.t = setTimeout(() => this.stop().catch(() => { }), HOLD); }; if (this.dir === dir) return arm(); const N = 'http://www.onvif.org/ver20/ptz/wsdl', [x, y] = DIR[dir]; arm(); this.dir = dir; try { await this.soap(c, c.ptz, `<ContinuousMove xmlns="${N}"><ProfileToken>${esc(c.token)}</ProfileToken><Velocity><PanTilt x="${x * .5}" y="${y * .5}" xmlns="http://www.onvif.org/ver10/schema"/></Velocity></ContinuousMove>`, N + '/ContinuousMove'); } finally { arm(); } });
+    return this.run(async () => { const c = await this.open(url), arm = () => { clearTimeout(this.t); this.t = setTimeout(() => this.stop().catch(() => { }), HOLD); }; if (this.dir === dir) return arm(); const N = 'http://www.onvif.org/ver20/ptz/wsdl', [x, y] = DIR[dir]; arm(); this.dir = dir; this.moves++; try { await this.soap(c, c.ptz, `<ContinuousMove xmlns="${N}"><ProfileToken>${esc(c.token)}</ProfileToken><Velocity><PanTilt x="${x * .5}" y="${y * .5}" xmlns="http://www.onvif.org/ver10/schema"/></Velocity></ContinuousMove>`, N + '/ContinuousMove'); } finally { arm(); } });
   }
   stop() { return this.run(async () => { clearTimeout(this.t); const c = this.cam; if (!c || !this.dir) return; const N = 'http://www.onvif.org/ver20/ptz/wsdl'; for (let i = 0; ; i++) try { await this.soap(c, c.ptz, `<Stop xmlns="${N}"><ProfileToken>${esc(c.token)}</ProfileToken><PanTilt>true</PanTilt><Zoom>true</Zoom></Stop>`, N + '/Stop'); this.dir = ''; return; } catch (e) { if (i > 1) { this.dir = ''; throw e; } } }); }
   /* ตำแหน่งที่จำไว้: ใช้ preset ของกล้องเป็นหลัก และเก็บพิกัดสำรองไว้ถ้ากล้องบอกได้ */
@@ -50,18 +50,44 @@ class Ptz {
     let x; try { x = await this.ask(c, 'GetStatus'); } catch { return null; } const p = all(first(x, 'Position'), 'PanTilt')[0], g = k => p ? parseFloat((new RegExp(`(?:^|\\s)${k}="([^"]+)"`).exec(p.a) || [])[1]) : NaN, o = { x: g('x'), y: g('y') };
     return Number.isFinite(o.x) && Number.isFinite(o.y) ? { ...o, busy: /MOVING/i.test(first(x, 'MoveStatus')) } : null;
   }
+  /* จำเป็น preset ของกล้อง ลองหลายแบบเพราะบางรุ่นไม่รับชื่อที่ไม่ใช่อังกฤษหรือต้องบอกหมายเลขเอง แล้วลองเรียกกลับทันทีว่าใช้ได้จริง */
+  async preset(c, old) {
+    const set = async (name, t) => un(first(await this.ask(c, 'SetPreset', (name ? `<PresetName>${name}</PresetName>` : '') + (t ? `<PresetToken>${esc(t)}</PresetToken>` : '')), 'PresetToken')) || t || '', name = 'StockReady' + Date.now().toString().slice(-6);
+    const free = async () => { const x = await this.ask(c, 'GetPresets'), used = new Set(all(x, 'Preset').map(p => un((/(?:^|\s)token="([^"]+)"/.exec(p.a) || [])[1] || ''))); for (let n = 1; n < 100; n++) if (!used.has(String(n))) return String(n); throw no('เต็ม'); }; // ไม่ทับตำแหน่งที่ผู้ใช้ตั้งไว้ในแอปของกล้อง
+    const pass = e => { if (!e.fault && e.message !== 'เต็ม') throw e; }; let why = '';
+    for (const f of [...(old ? [() => set(name, old)] : []), () => set(name), () => set(''), async () => set(name, await free())]) {
+      let p = ''; try { p = await f(); } catch (e) { pass(e); why = why || e.fault || ''; } if (!p) continue;
+      try { await this.ask(c, 'GotoPreset', `<PresetToken>${esc(p)}</PresetToken>`); return { p }; } catch (e) { pass(e); why = e.fault; if (p !== old) await this.ask(c, 'RemovePreset', `<PresetToken>${esc(p)}</PresetToken>`).catch(() => { }); break; }
+    }
+    return { p: '', why };
+  }
   save(url, name, old) {
     return this.run(async () => {
-      const c = await this.open(url), at = await this.where(c), set = async t => un(first(await this.ask(c, 'SetPreset', `<PresetName>${esc(name)}</PresetName>` + (t ? `<PresetToken>${esc(t)}</PresetToken>` : '')), 'PresetToken')) || t || ''; let p = '';
-      try { p = await set(old); } catch { if (old) try { p = await set(''); } catch { } }
-      if (!p && !at) throw no('กล้องรุ่นนี้ไม่เปิดให้โปรแกรมจำตำแหน่ง จึงดูได้ทีละชั้น'); return { ...(p ? { p } : {}), ...(at ? { x: at.x, y: at.y } : {}) };
+      const c = await this.open(url), at = await this.where(c), { p, why } = await this.preset(c, old), CANT = `กล้องรุ่นนี้ไม่เปิดให้โปรแกรมจำตำแหน่ง จึงดูได้ทีละชั้น${why ? ` (${why})` : ''}`;
+      if (!p && !at) throw no(CANT); if (!p && this.last && this.last.url === url && this.last.n !== this.moves && Math.hypot(this.last.x - at.x, this.last.y - at.y) < .002) throw no(CANT); /* หมุนไปแล้วแต่กล้องบอกพิกัดเดิม แปลว่าพิกัดใช้ไม่ได้ */
+      if (at) this.last = { url, n: this.moves, x: at.x, y: at.y }; return { ...(p ? { p } : {}), ...(at ? { x: at.x, y: at.y } : {}) };
     });
+  }
+  /* กล้องที่รับแค่ปุ่มทิศทาง: หมุนทีละช่วงสั้น ๆ แล้วดูพิกัดจนถึงที่ */
+  async steer(c, goal, tick) {
+    const N = 'http://www.onvif.org/ver20/ptz/wsdl', rest = ms => new Promise(r => setTimeout(r, ms)), rate = { x: .3, y: .3 }, sign = { x: 1, y: 1 }, still = async () => { let o = await this.where(c); for (let k = 0; o && k < 8; k++) { await rest(tick); const a = await this.where(c); if (!a) return null; const same = Math.hypot(a.x - o.x, a.y - o.y) < .002; o = a; if (same) break; } return o; }; const pulse = async (k, v, ms) => {
+      try { await this.ask(c, 'ContinuousMove', `<Velocity><PanTilt x="${k === 'x' ? v : 0}" y="${k === 'y' ? v : 0}" xmlns="http://www.onvif.org/ver10/schema"/></Velocity>`); await rest(ms); }
+      finally { for (let i = 0; ; i++) try { await this.ask(c, 'Stop', '<PanTilt>true</PanTilt><Zoom>true</Zoom>'); break; } catch (e) { if (i > 1) throw e; } }
+    }; if (c.blind) return false; let at = await still(), dead = 0;
+    for (let n = 0; at && n < 24 && dead < 3; n++) {
+      const k = ['x', 'y'].sort((a, b) => Math.abs(goal[b] - at[b]) - Math.abs(goal[a] - at[a]))[0], d = goal[k] - at[k]; if (Math.abs(d) <= .012) return true;
+      const v = Math.sign(d) * sign[k] * .5, ms = Math.max(120, Math.min(1500, Math.abs(d) / rate[k] * 1000)), t = Date.now();
+      await pulse(k, v, ms);
+      const took = (Date.now() - t) / 1000, b = await still(); if (!b) break; const went = b[k] - at[k]; if (Math.abs(went) < .002) { if (ms >= 400) { await pulse(k, -v, ms); c.blind = true; return false; } /* พิกัดไม่ขยับตาม หมุนคืนที่เดิมแล้วไม่ลองอีก */ dead++; rate[k] /= 2; } else { dead = 0; if (went * d < 0) sign[k] *= -1; rate[k] = Math.max(.02, Math.abs(went) / took); } at = b;
+    }
+    return !!at && Math.hypot(goal.x - at.x, goal.y - at.y) < .03;
   }
   go(url, { p, x, y }, tick = 700) { // รอจนกล้องหยุดที่ตำแหน่งนั้นจึงคืนค่า
     return this.run(async () => {
-      const c = await this.open(url), xy = Number.isFinite(x) && Number.isFinite(y), t0 = Date.now(), wait = () => new Promise(r => setTimeout(r, tick)); let sent = false;
-      if (p) try { await this.ask(c, 'GotoPreset', `<PresetToken>${esc(p)}</PresetToken>`); sent = true; } catch (e) { if (!xy) throw no('กล้องไปตำแหน่งที่จำไว้ไม่ได้ ตำแหน่งอาจถูกลบในแอปของกล้อง ให้จำตำแหน่งใหม่'); }
-      if (!sent) await this.ask(c, 'AbsoluteMove', `<Position><PanTilt x="${+x}" y="${+y}" xmlns="http://www.onvif.org/ver10/schema"/></Position>`);
+      const c = await this.open(url), xy = Number.isFinite(x) && Number.isFinite(y), wait = () => new Promise(r => setTimeout(r, tick)), fault = e => { if (!e.fault) throw e; return e.fault; }; let sent = false, why = '';
+      if (p) try { await this.ask(c, 'GotoPreset', `<PresetToken>${esc(p)}</PresetToken>`); sent = true; } catch (e) { why = fault(e); if (!xy) throw no(`กล้องไปตำแหน่งที่จำไว้ไม่ได้ ตำแหน่งอาจถูกลบในแอปของกล้อง ให้จำตำแหน่งใหม่ (${why})`); }
+      if (!sent && !c.noAbs) try { await this.ask(c, 'AbsoluteMove', `<Position><PanTilt x="${+x}" y="${+y}" xmlns="http://www.onvif.org/ver10/schema"/></Position>`); sent = true; } catch (e) { why = c.noAbs = fault(e); }
+      if (!sent) { if (await this.steer(c, { x, y }, Math.min(tick, 300))) return; throw no(`กล้องนี้หมุนกลับไปตำแหน่งที่จำไว้เองไม่ได้ (${why || c.noAbs})`); }
       let o = null, same = 0; for (let n = 0; n < 28; n++) { await wait(); const a = await this.where(c); if (!a) { if (n >= 7) break; continue; } same = o && !a.busy && Math.abs(a.x - o.x) + Math.abs(a.y - o.y) < .002 ? same + 1 : 0; o = a; if (same >= 3 && n >= 5) break; } // บางรุ่นตอบช้า จึงรออย่างน้อยราว 4 วินาทีเสมอ
       if (xy && o && Math.hypot(o.x - x, o.y - y) > .15) throw no('กล้องหมุนไปไม่ถึงตำแหน่งที่จำไว้ ดูว่ามีอะไรขวางกล้องไหม');
     });
