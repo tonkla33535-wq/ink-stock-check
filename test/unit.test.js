@@ -223,6 +223,14 @@ test('หลายชั้น: รวมผลทุกชั้น ยอด�
   shelf['last-10'].at = n - 40 * m; assert.deepEqual(L.decide([], { items, events: {}, shelf }, n, all).fresh, ['off']); items.C.rect = null; assert.deepEqual(L.decide([], { items, events: {}, shelf }, n, all).fresh, []); // ชั้นที่ยังไม่มีกรอบไม่นับ
   const one = { config: cf(), last: la(1) }; assert.equal(Rules.sum(one, items), one.last); assert.equal(Rules.sum({}, items), null);
 });
+test('กล้องตัวเดียวสั่งหมุนได้ทีละหน้าจอ และปุ่มหยุดยกเลิกงานที่ค้างอยู่', async t => {
+  const { Store } = require('../src/store.js'), { createServer } = require('../src/server.js'), log = [], P = { stop: async () => log.push('stop'), nudge: async (u, d) => log.push(d), move: async (u, d) => log.push(d), save: async () => ({}), go: async () => { }, probe: async () => { } };
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'turn-'))), sv = createServer({ store: st, camera: { use() { }, stop() { } }, port: 8397, version: 'x', ptz: P }); await sv.listen(); t.after(() => { sv.close(); st.close(); });
+  const post = async b => { const r = await fetch('http://127.0.0.1:8397/api/ptz', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); return [r.status, (await r.json()).error || '']; }; st.kv('cfg', { rtsp: 'rtsp://127.0.0.1/x' });
+  assert.equal((await post({ nudge: 'left', ms: 60, by: 'a' }))[0], 200); for (const b of [{ dir: 'up', by: 'b' }, { nudge: 'up', ms: 60, by: 'b' }, { save: 'x', by: 'b' }]) assert.equal((await post(b))[0], 409);
+  await post({ stop: true, by: 'b' }); assert(!log.includes('stop')); await post({ stop: true, all: true }); assert(log.includes('stop')); assert.equal((await post({ nudge: 'left', ms: 60, by: 'a' }))[0], 409); assert.equal((await post({ dir: 'up', by: 'b' }))[0], 200);
+  await post({ stop: true, by: 'b' }); assert.equal((await post({ dir: 'up', by: 'c' }))[0], 200);
+});
 test('ขยับกล้องตามเวลาที่กำหนด: หมุนแกนเดียวแล้วหยุดเสมอ และไม่รับค่าที่เกิน', async () => {
   const { Ptz } = require('../src/ptz.js'), log = [], P = new Ptz([1]); P.open = async () => ({}); P.ask = async (c, op, x) => { log.push([op, (/PanTilt x="([^"]+)" y="([^"]+)"/.exec(x) || []).slice(1).join()]); if (op === 'ContinuousMove' && P.fail) throw new Error('x'); };
   let t = Date.now(); await P.nudge('u', 'left', 1); assert.deepEqual(log, [['ContinuousMove', '-0.5,0'], ['Stop', '']]); await P.nudge('u', 'up', 60); assert.equal(log[2][1], '0,0.5');
