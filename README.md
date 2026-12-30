@@ -1,9 +1,9 @@
-# Stock Check
+# คลังพร้อม (StockReady)
 
 โปรแกรมตรวจสต็อกหมึกพิมพ์สำหรับ Windows: เบิกและรับเข้าด้วย QR ผ่านมือถือ ใช้กล้องวงจรปิดช่วยจับของที่หยิบโดยไม่ได้กดเบิก และแจ้งเตือนผ่าน LINE
 
 ## ติดตั้ง
-1. ดาวน์โหลด `StockCheck-Setup-x.x.x.exe` จากหน้า Releases แล้วดับเบิลคลิก
+1. ดาวน์โหลด `StockReady-Setup-x.x.x.exe` จากหน้า Releases แล้วดับเบิลคลิก
 2. ถ้า Windows ขึ้น "Windows protected your PC" ให้กด More info แล้ว Run anyway (โปรแกรมยังไม่ได้เซ็นใบรับรอง)
 3. ถ้าถามเรื่อง Firewall ให้อนุญาตเครือข่ายส่วนตัว (Private) เพื่อให้มือถือใช้ได้
 

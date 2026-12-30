@@ -1,5 +1,5 @@
 appId: th.stockcheck.app
-productName: Stock Check
+productName: StockReady
 copyright: Copyright © 2026 Peerapong Suwankeere
 directories: { output: dist, buildResources: build }
 files: [src/**, web/**, LICENSE, THIRD-PARTY-NOTICES.md, package.json]
@@ -8,11 +8,15 @@ electronLanguages: [en-US, th]
 win:
   target: [{ target: nsis, arch: [x64] }]
   icon: build/icon.png
+  # ชื่อไฟล์โปรแกรมคงเดิม เพื่อให้การเปิดพร้อมเครื่องและสิทธิ์ Firewall ของเครื่องที่ติดตั้งแล้วใช้ต่อได้
+  executableName: Stock Check
 nsis:
   oneClick: true
   perMachine: false
   license: build/license.txt
-  artifactName: StockCheck-Setup-${version}.${ext}
+  shortcutName: คลังพร้อม
+  uninstallDisplayName: คลังพร้อม (StockReady) ${version}
+  artifactName: StockReady-Setup-${version}.${ext}
   createDesktopShortcut: always
   runAfterFinish: true
   deleteAppDataOnUninstall: false

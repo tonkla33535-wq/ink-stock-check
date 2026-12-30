@@ -36,7 +36,7 @@ class Place {
   async move(store, root, { use = false } = {}) {
     if (this.busy) throw fail('busy', 'กำลังย้ายข้อมูลอยู่', 409); this.busy = true; let lock = false;
     try {
-      const c = await this.check(root), cur = store.dir, to = c.dir; if (c.has !== use) throw fail('place', c.has ? 'โฟลเดอร์นี้มีข้อมูล Stock Check อยู่แล้ว' : 'ไม่พบข้อมูล Stock Check ในโฟลเดอร์นี้');
+      const c = await this.check(root), cur = store.dir, to = c.dir; if (c.has !== use) throw fail('place', c.has ? 'โฟลเดอร์นี้มีข้อมูลของโปรแกรมอยู่แล้ว' : 'ไม่พบข้อมูลของโปรแกรมในโฟลเดอร์นี้');
       if (use) { this.verify(path.join(to, DB)); store.backup('before-switch'); this.write({ dir: to }); this.keep(path.join(to, DB)); return to; }
       if (this.info().old) throw fail('place', 'ลบข้อมูลชุดเก่าก่อน แล้วค่อยย้ายอีกครั้ง');
       const files = () => DIRS.flatMap(d => ls(path.join(cur, d)).map(f => path.join(d, f))), stat = p => { try { return fs.statSync(p); } catch { return null; } }; for (const d of DIRS) fs.mkdirSync(path.join(to, d), { recursive: true });

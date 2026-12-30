@@ -2,13 +2,14 @@
 const { app, BrowserWindow, Tray, Menu, dialog, safeStorage, powerSaveBlocker, session, shell } = require('electron'), path = require('path'), fs = require('fs');
 const { Store } = require('./store.js'), { Camera } = require('./camera.js'), { createServer } = require('./server.js'), { Place } = require('./place.js');
 const PORT = +process.env.STOCK_PORT || 8321, hidden = process.argv.includes('--hidden'), ICON = path.join(__dirname, '..', 'web', 'icon.png');
+// โฟลเดอร์ข้อมูลใช้ชื่อเดิมของโปรแกรม (productName ใน package.json) ห้ามเปลี่ยน ไม่งั้นข้อมูลเดิมจะหาไม่เจอ
 if (process.env.STOCK_DATA) app.setPath('userData', process.env.STOCK_DATA);
 if (!app.requestSingleInstanceLock()) { app.quit(); return; }
 let win, watcher, tray, S, store, quitting = false, url = `http://localhost:${PORT}/`;
 const ffmpeg = () => require('ffmpeg-static').replace('app.asar', 'app.asar.unpacked');
 
 function page(show, q = '') {
-  const w = new BrowserWindow({ width: 1180, height: 860, show, icon: ICON, autoHideMenuBar: true, title: 'Stock Check', backgroundColor: '#ffffff', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, backgroundThrottling: !q } });
+  const w = new BrowserWindow({ width: 1180, height: 860, show, icon: ICON, autoHideMenuBar: true, title: 'คลังพร้อม', backgroundColor: '#ffffff', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, backgroundThrottling: !q } });
   w.webContents.setWindowOpenHandler(({ url: u }) => { if (/^https:\/\//.test(u)) shell.openExternal(u); return { action: 'deny' }; }); w.webContents.on('will-navigate', (e, u) => { if (!u.startsWith(url)) e.preventDefault(); });
   w.loadURL(url + q).catch(e => console.error('page', e.message)); return w;
 }
@@ -40,7 +41,7 @@ app.whenReady().then(async () => {
   // ตอนเปิดเครื่อง ไดรฟ์อื่นอาจพร้อมช้ากว่าโปรแกรม
   const gone = () => { try { return spot.lost; } catch { return true; } }; for (let i = 0; i < 20 && gone(); i++) await new Promise(r => setTimeout(r, 1000));
   while (gone()) {
-    let d = ''; try { d = spot.dir; } catch { } const { response: r } = await dialog.showMessageBox({ type: 'warning', title: 'Stock Check', message: 'ไม่พบที่เก็บข้อมูล', detail: `${d}\n\nตรวจว่าไดรฟ์นี้ต่ออยู่กับคอม แล้วกดลองใหม่\n\nถ้าไดรฟ์เสีย กดใช้ข้อมูลสำรองในเครื่อง ข้อมูลจะย้อนไปถึงการสำรองรายวันล่าสุด และไม่มีภาพคน`, buttons: ['ลองใหม่', 'ใช้ข้อมูลสำรองในเครื่อง', 'ปิดโปรแกรม'], defaultId: 0, cancelId: 2, noLink: true });
+    let d = ''; try { d = spot.dir; } catch { } const { response: r } = await dialog.showMessageBox({ type: 'warning', title: 'คลังพร้อม', message: 'ไม่พบที่เก็บข้อมูล', detail: `${d}\n\nตรวจว่าไดรฟ์นี้ต่ออยู่กับคอม แล้วกดลองใหม่\n\nถ้าไดรฟ์เสีย กดใช้ข้อมูลสำรองในเครื่อง ข้อมูลจะย้อนไปถึงการสำรองรายวันล่าสุด และไม่มีภาพคน`, buttons: ['ลองใหม่', 'ใช้ข้อมูลสำรองในเครื่อง', 'ปิดโปรแกรม'], defaultId: 0, cancelId: 2, noLink: true });
     if (r === 2) { app.exit(0); return; } if (r === 1) spot.reset();
   }
   const dir = spot.dir; fs.mkdirSync(dir, { recursive: true }); store = new Store(dir);
@@ -48,13 +49,13 @@ app.whenReady().then(async () => {
   const place = { info: () => spot.info(), check: d => spot.check(d), drop: () => spot.drop(store), move: async (d, o) => { const to = await spot.move(store, d, o); again(); return to; }, pick: async () => { open(); const r = await dialog.showOpenDialog(win, { title: 'เลือกที่เก็บข้อมูล', buttonLabel: 'เลือกโฟลเดอร์นี้', properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; } };
   const can = safeStorage.isEncryptionAvailable(), seal = v => can ? 'e:' + safeStorage.encryptString(v).toString('base64') : 'p:' + v, unseal = v => v.startsWith('e:') ? safeStorage.decryptString(Buffer.from(v.slice(2), 'base64')) : v.slice(2);
   const lic = path.join(__dirname, '..', 'LICENSE'), upd = { check: () => { }, now: () => { }, state: () => null }; S = createServer({ store, camera: new Camera(ffmpeg()), port: PORT, version: app.getVersion(), seal, unseal, updater: upd, place, pdf, license: fs.readFileSync(lic, 'utf8') + '\n\n' + fs.readFileSync(path.join(__dirname, '..', 'THIRD-PARTY-NOTICES.md'), 'utf8') });
-  try { await S.listen(); } catch (e) { dialog.showErrorBox('Stock Check', e.code === 'EADDRINUSE' ? `มีโปรแกรมอื่นใช้พอร์ต ${PORT} อยู่ ปิดโปรแกรมนั้นแล้วเปิดใหม่` : 'เปิดโปรแกรมไม่ได้: ' + e.message); app.exit(1); return; }
+  try { await S.listen(); } catch (e) { dialog.showErrorBox('คลังพร้อม', e.code === 'EADDRINUSE' ? `มีโปรแกรมอื่นใช้พอร์ต ${PORT} อยู่ ปิดโปรแกรมนั้นแล้วเปิดใหม่` : 'เปิดโปรแกรมไม่ได้: ' + e.message); app.exit(1); return; }
   Object.assign(upd, updates());
   session.defaultSession.setPermissionRequestHandler((wc, p, cb) => cb((p === 'media' || p === 'clipboard-sanitized-write') && wc.getURL().startsWith(url))); session.defaultSession.setPermissionCheckHandler((wc, p, origin) => (p === 'media' || p === 'clipboard-sanitized-write') && url.startsWith(origin));
   session.defaultSession.on('will-download', (e, d) => d.once('done', (_, s) => { if (s === 'completed' && /\.pdf$/i.test(d.getSavePath())) shell.openPath(d.getSavePath()); }));
   if (app.isPackaged && !process.env.STOCK_DATA) app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
   powerSaveBlocker.start('prevent-app-suspension');
   const daily = () => { try { const d = new Date().toDateString(); if (store && store.kv('backupDay') !== d) { const f = store.backup(); store.kv('backupDay', d); spot.keep(f); } } catch (e) { console.error('backup', e.message); } }; daily(); setInterval(daily, 36e5);
-  tray = new Tray(ICON); tray.setToolTip('Stock Check'); tray.on('click', open); tray.setContextMenu(Menu.buildFromTemplate([{ label: 'เปิดโปรแกรม', click: open }, { label: 'ปิดโปรแกรม (หยุดเฝ้ากล้องและมือถือใช้ไม่ได้)', click: () => { quitting = true; app.quit(); } }]));
+  tray = new Tray(ICON); tray.setToolTip('คลังพร้อม'); tray.on('click', open); tray.setContextMenu(Menu.buildFromTemplate([{ label: 'เปิดโปรแกรม', click: open }, { label: 'ปิดโปรแกรม (หยุดเฝ้ากล้องและมือถือใช้ไม่ได้)', click: () => { quitting = true; app.quit(); } }]));
   store.on('change', (c, p) => { if (c === 'shelf' && (p === 'shelf/watch' || p === 'shelf')) syncWatch(); }); syncWatch(); if (!hidden) open();
 });

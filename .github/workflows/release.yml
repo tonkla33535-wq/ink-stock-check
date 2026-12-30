@@ -21,7 +21,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           V="${GITHUB_REF_NAME#v}"; ID=$(gh run list --workflow release.yml --event workflow_dispatch --branch main --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId -q '.[0].databaseId // ""' || true)
-          if [ -n "$ID" ] && gh run download "$ID" -n installer -D dist && [ -f "dist/StockCheck-Setup-$V.exe" ] && [ -f "dist/StockCheck-Setup-$V.exe.blockmap" ] && grep -q "^version: $V" dist/latest.yml; then echo "hit=1" >> "$GITHUB_OUTPUT"; echo "ใช้ไฟล์จาก run $ID"; else rm -rf dist; fi
+          if [ -n "$ID" ] && gh run download "$ID" -n installer -D dist && [ -f "dist/StockReady-Setup-$V.exe" ] && [ -f "dist/StockReady-Setup-$V.exe.blockmap" ] && grep -q "^version: $V" dist/latest.yml; then echo "hit=1" >> "$GITHUB_OUTPUT"; echo "ใช้ไฟล์จาก run $ID"; else rm -rf dist; fi
       - uses: actions/setup-node@v4
         if: "!steps.re.outputs.hit"
         with: { node-version: 22, cache: npm }
@@ -35,22 +35,31 @@ jobs:
         if: "!steps.re.outputs.hit"
         run: |
           V=$(node -p "require('./package.json').version")
-          "dist/StockCheck-Setup-$V.exe" //S
-          "$LOCALAPPDATA/Programs/stock-check/Stock Check.exe" --hidden &
-          node test/smoke.js "$V"
+          EXE="$LOCALAPPDATA/Programs/stock-check/Stock Check.exe"; KEEP=
+          # ลงเวอร์ชันล่าสุดที่ปล่อยแล้วก่อน แล้วลงทับ ข้อมูลเดิมต้องอยู่ครบ และทางลัดต้องเหลือชื่อใหม่อันเดียว
+          OLD=$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[0].tagName // ""')
+          if [ -n "$OLD" ] && [ "$OLD" != "v$V" ]; then
+            gh release download "$OLD" -p '*.exe' -D old; old/*.exe //S
+            "$EXE" --hidden &
+            node test/smoke.js "${OLD#v}"; taskkill //F //IM "Stock Check.exe" || true; sleep 3; KEEP=1
+          fi
+          "dist/StockReady-Setup-$V.exe" //S
+          powershell -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; \$n=@(Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter *.lnk | % BaseName); \$n; if (\$n -contains 'Stock Check') { exit 1 }"
+          "$EXE" --hidden &
+          KEEP=$KEEP node test/smoke.js "$V"
           # ย้ายที่เก็บข้อมูลไปไดรฟ์ D แล้วตรวจว่าโปรแกรมเปิดใหม่และข้อมูลครบ
           node test/move.js 'D:/stock-move'
           KEEP=1 node test/smoke.js "$V"
           taskkill //F //IM "Stock Check.exe" || true
       - uses: actions/upload-artifact@v4
         if: "!steps.re.outputs.hit"
-        with: { name: installer, path: "dist/StockCheck-Setup-*.exe*\ndist/latest.yml", retention-days: 30 }
+        with: { name: installer, path: "dist/StockReady-Setup-*.exe*\ndist/latest.yml", retention-days: 30 }
       - name: ออกเวอร์ชันบน GitHub Releases
         if: startsWith(github.ref, 'refs/tags/')
         run: |
-          F=(dist/StockCheck-Setup-*.exe dist/StockCheck-Setup-*.exe.blockmap dist/latest.yml)
+          F=(dist/StockReady-Setup-*.exe dist/StockReady-Setup-*.exe.blockmap dist/latest.yml)
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then gh release upload "$GITHUB_REF_NAME" "${F[@]}"
-          else gh release create "$GITHUB_REF_NAME" "${F[@]}" --title "Stock Check $GITHUB_REF_NAME" --generate-notes; fi
+          else gh release create "$GITHUB_REF_NAME" "${F[@]}" --title "คลังพร้อม (StockReady) $GITHUB_REF_NAME" --generate-notes; fi
   update-test:
     # ติดตั้งเวอร์ชันก่อนหน้า แล้วรอดูว่าอัปเดตตัวเองเป็นเวอร์ชันใหม่โดยข้อมูลไม่หาย
     needs: build
@@ -67,7 +76,7 @@ jobs:
           OLD=$(gh release list --exclude-drafts --limit 2 --json tagName -q '.[1].tagName // ""')
           if [ -z "$OLD" ]; then echo "ยังไม่มีเวอร์ชันก่อนหน้า ข้าม"; exit 0; fi
           gh release download "$OLD" -p '*.exe' -D old
-          "old/StockCheck-Setup-${OLD#v}.exe" //S
+          old/*.exe //S
           "$LOCALAPPDATA/Programs/stock-check/Stock Check.exe" --hidden &
           node test/smoke.js "${OLD#v}"
           # เวอร์ชันที่มีปุ่มอัปเดตทันที ให้กดปุ่มนั้นแทนการรอ
