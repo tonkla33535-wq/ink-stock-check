@@ -134,5 +134,13 @@ const Vision = (() => {
     return best && best.score >= MIN ? { img: rectify(cv, best.q, ref.height, best.H), score: best.score, q: best.q, H: best.H } : null;
   }
   function moved(a, b) { const s = mk(160, 120), c = s.getContext('2d', { willReadFrequently: true }), g = i => { c.drawImage(i, 0, 0, 160, 120); return c.getImageData(0, 0, 160, 120).data; }, p = g(a), q = g(b); let n = 0; for (let i = 0; i < p.length; i += 4) if (Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2])) > 35) n++; return n / 19200 > .02; }
-  return { VW, mk, convex, aspect, rectify, slot, align, locate, analyse, estimate, spots, moved };
+  /* ภาพ b เห็นของเดียวกับภาพ a เลื่อนไปเท่าไร (สัดส่วนของภาพ บวก = ไปทางขวาหรือล่าง) s = ความมั่นใจ ใช้หันกล้องที่ไม่บอกพิกัด */
+  function offset(a, b) {
+    const w = 96, h = Math.max(30, Math.round(w * a.height / a.width)), prep = c => box(detail(c, w, h), w, h, 1), A = prep(a), B = prep(b), mx = Math.round(w * .72), my = Math.round(h * .6);
+    const at = (dx, dy, st) => { const x0 = Math.max(2, 2 - dx), x1 = Math.min(w - 2, w - 2 - dx), y0 = Math.max(2, 2 - dy), y1 = Math.min(h - 2, h - 2 - dy); let ab = 0, aa = 0, bb = 0; for (let y = y0; y < y1; y += st) for (let x = x0; x < x1; x += st) { const p = A[y * w + x], q = B[(y + dy) * w + x + dx]; ab += p * q; aa += p * p; bb += q * q; } const n = (x1 - x0) * (y1 - y0) / (w - 4) / (h - 4); return n < .12 ? -1 : ab / Math.sqrt(aa * bb + 1e-6) * Math.min(1, Math.sqrt(n / .5)); };
+    const C = []; for (let dy = -my; dy <= my; dy += 2) for (let dx = -mx; dx <= mx; dx += 2) C.push([at(dx, dy, 2), dx, dy]); C.sort((p, q) => q[0] - p[0]); let best = [-1, 0, 0];
+    for (const [, x, y] of C.slice(0, 6)) for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const v = at(x + i, y + j, 1); if (v > best[0]) best = [v, x + i, y + j]; }
+    return { s: best[0], x: best[1] / w, y: best[2] / h };
+  }
+  return { VW, mk, convex, aspect, rectify, slot, align, locate, analyse, estimate, spots, moved, offset };
 })();

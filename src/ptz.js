@@ -68,12 +68,14 @@ class Ptz {
       if (at) this.last = { url, n: this.moves, x: at.x, y: at.y }; return { ...(p ? { p } : {}), ...(at ? { x: at.x, y: at.y } : {}) };
     });
   }
+  async push(c, k, v, ms) { // หมุนแกนเดียวเป็นเวลาที่กำหนดแล้วหยุดเสมอ
+    this.moves++; try { await this.ask(c, 'ContinuousMove', `<Velocity><PanTilt x="${k === 'x' ? v : 0}" y="${k === 'y' ? v : 0}" xmlns="http://www.onvif.org/ver10/schema"/></Velocity>`); await new Promise(r => setTimeout(r, ms)); }
+    finally { for (let i = 0; ; i++) try { await this.ask(c, 'Stop', '<PanTilt>true</PanTilt><Zoom>true</Zoom>'); break; } catch (e) { if (i > 1) throw e; } }
+  }
+  nudge(url, dir, ms) { if (!Object.hasOwn(DIR, dir)) throw no('ทิศไม่ถูกต้อง'); const [x, y] = DIR[dir]; return this.run(async () => this.push(await this.open(url), x ? 'x' : 'y', (x || y) * .5, Math.max(60, Math.min(1500, +ms || 0)))); }
   /* กล้องที่รับแค่ปุ่มทิศทาง: หมุนทีละช่วงสั้น ๆ แล้วดูพิกัดจนถึงที่ */
   async steer(c, goal, tick) {
-    const N = 'http://www.onvif.org/ver20/ptz/wsdl', rest = ms => new Promise(r => setTimeout(r, ms)), rate = { x: .3, y: .3 }, sign = { x: 1, y: 1 }, still = async () => { let o = await this.where(c); for (let k = 0; o && k < 8; k++) { await rest(tick); const a = await this.where(c); if (!a) return null; const same = Math.hypot(a.x - o.x, a.y - o.y) < .002; o = a; if (same) break; } return o; }; const pulse = async (k, v, ms) => {
-      try { await this.ask(c, 'ContinuousMove', `<Velocity><PanTilt x="${k === 'x' ? v : 0}" y="${k === 'y' ? v : 0}" xmlns="http://www.onvif.org/ver10/schema"/></Velocity>`); await rest(ms); }
-      finally { for (let i = 0; ; i++) try { await this.ask(c, 'Stop', '<PanTilt>true</PanTilt><Zoom>true</Zoom>'); break; } catch (e) { if (i > 1) throw e; } }
-    }; if (c.blind) return false; let at = await still(), dead = 0;
+    const rest = ms => new Promise(r => setTimeout(r, ms)), rate = { x: .3, y: .3 }, sign = { x: 1, y: 1 }, still = async () => { let o = await this.where(c); for (let k = 0; o && k < 8; k++) { await rest(tick); const a = await this.where(c); if (!a) return null; const same = Math.hypot(a.x - o.x, a.y - o.y) < .002; o = a; if (same) break; } return o; }; const pulse = (k, v, ms) => this.push(c, k, v, ms); if (c.blind) return false; let at = await still(), dead = 0;
     for (let n = 0; at && n < 24 && dead < 3; n++) {
       const k = ['x', 'y'].sort((a, b) => Math.abs(goal[b] - at[b]) - Math.abs(goal[a] - at[a]))[0], d = goal[k] - at[k]; if (Math.abs(d) <= .012) return true;
       const v = Math.sign(d) * sign[k] * .5, ms = Math.max(120, Math.min(1500, Math.abs(d) / rate[k] * 1000)), t = Date.now();

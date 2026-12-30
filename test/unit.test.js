@@ -198,7 +198,7 @@ test('หลายชั้น: จำตำแหน่ง หันไปต�
   await P.go(url, a, 5); assert.equal(pan, 0); await P.go(url, b, 5); assert.equal(pan, .8); stuck = true; await assert.rejects(P.go(url, a, 5), /ไม่ถึง/); stuck = false;
   await P.forget(url, 'T1'); log.length = 0; await P.go(url, a, 5); assert.deepEqual(log, ['GotoPreset:T1', 'AbsoluteMove']); assert.equal(pan, 0); await assert.rejects(P.go(url, { p: 'T1' }, 5), /จำตำแหน่งใหม่/); status = false; assert.deepEqual(await P.save(url, 'x'), { p: 'T3' }); await P.go(url, { p: 'T2' }, 5); assert.equal(pan, .8); status = true;
   const st2 = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'st-'))), S2 = createServer({ store: st2, camera: new (require('../src/camera.js').Camera)('none'), port: 0, ptz: P }), p2 = await S2.listen(); t.after(() => { S2.close(); st2.close && st2.close(); }); const post = async (u, b) => { const r = await fetch(`http://127.0.0.1:${p2}${u}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); return { s: r.status, j: await r.json() }; };
-  await post('/api/settings', { rtsp: url }); const c = (await post('/api/ptz', { save: 'ซ้าย' })).j.pos; assert(c.p); st2.set('shelf/watch', { on: true }); for (const x of [{ save: 'x' }, { go: c }, { del: c.p }]) assert.equal((await post('/api/ptz', x)).s, 409); P.go = async (u, o) => { log.push(o); }; assert.equal((await post('/api/ptz', { go: c, tour: true })).s, 200); assert.equal(log.at(-1).p, c.p);
+  await post('/api/settings', { rtsp: url }); const c = (await post('/api/ptz', { save: 'ซ้าย' })).j.pos; assert(c.p); st2.set('shelf/watch', { on: true }); for (const x of [{ nudge: 'left', ms: 60 }, { save: 'x' }, { go: c }, { del: c.p }]) assert.equal((await post('/api/ptz', x)).s, 409); P.go = async (u, o) => { log.push(o); }; assert.equal((await post('/api/ptz', { go: c, tour: true })).s, 200); assert.equal(log.at(-1).p, c.p);
 });
 test('จำตำแหน่ง: กล้องที่เลือกรับบางคำสั่ง และกล้องที่รับแค่ปุ่มทิศทาง', async t => {
   const { Ptz } = require('../src/ptz.js'); let pre = {}, pan = 0, v = 0, at = Date.now(), M = {}, log = [], n = 50; const step = () => { const now = Date.now(); if (!M.blind) pan = Math.max(-1, Math.min(1, pan + v * (M.flip ? -1 : 1) * .9 * (now - at) / 1000)); at = now; };
@@ -222,4 +222,9 @@ test('หลายชั้น: รวมผลทุกชั้น ยอด�
   const all = { miss: true, off: true }; assert.deepEqual(L.decide([], { items, events: {}, shelf }, n, all).fresh, ['miss:B']); shelf['last-2'].miss = {}; assert.deepEqual(L.decide([], { items, events: {}, shelf }, n, all).fresh, []);
   shelf['last-10'].at = n - 40 * m; assert.deepEqual(L.decide([], { items, events: {}, shelf }, n, all).fresh, ['off']); items.C.rect = null; assert.deepEqual(L.decide([], { items, events: {}, shelf }, n, all).fresh, []); // ชั้นที่ยังไม่มีกรอบไม่นับ
   const one = { config: cf(), last: la(1) }; assert.equal(Rules.sum(one, items), one.last); assert.equal(Rules.sum({}, items), null);
+});
+test('ขยับกล้องตามเวลาที่กำหนด: หมุนแกนเดียวแล้วหยุดเสมอ และไม่รับค่าที่เกิน', async () => {
+  const { Ptz } = require('../src/ptz.js'), log = [], P = new Ptz([1]); P.open = async () => ({}); P.ask = async (c, op, x) => { log.push([op, (/PanTilt x="([^"]+)" y="([^"]+)"/.exec(x) || []).slice(1).join()]); if (op === 'ContinuousMove' && P.fail) throw new Error('x'); };
+  let t = Date.now(); await P.nudge('u', 'left', 1); assert.deepEqual(log, [['ContinuousMove', '-0.5,0'], ['Stop', '']]); await P.nudge('u', 'up', 60); assert.equal(log[2][1], '0,0.5');
+  t = Date.now(); await P.nudge('u', 'right', 1e9); assert(Date.now() - t < 2500); assert.throws(() => P.nudge('u', 'toString', 60)); P.fail = true; log.length = 0; await assert.rejects(P.nudge('u', 'down', 60)); assert.equal(log.at(-1)[0], 'Stop');
 });
