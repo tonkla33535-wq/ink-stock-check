@@ -228,3 +228,10 @@ test('ขยับกล้องตามเวลาที่กำหนด: 
   let t = Date.now(); await P.nudge('u', 'left', 1); assert.deepEqual(log, [['ContinuousMove', '-0.5,0'], ['Stop', '']]); await P.nudge('u', 'up', 60); assert.equal(log[2][1], '0,0.5');
   t = Date.now(); await P.nudge('u', 'right', 1e9); assert(Date.now() - t < 2500); assert.throws(() => P.nudge('u', 'toString', 60)); P.fail = true; log.length = 0; await assert.rejects(P.nudge('u', 'down', 60)); assert.equal(log.at(-1)[0], 'Stop');
 });
+test('กรอบช่องเอียง: กล่องครอบ มุมทั้งสี่ และจุดในช่อง ใช้ร่วมกับกรอบสี่เหลี่ยมเดิมได้', () => {
+  const V = new Function(fs.readFileSync(path.join(__dirname, '../web/vision.js'), 'utf8') + ';return Vision')(), near = (a, b) => a.forEach((v, i) => assert(Math.abs(v - b[i]) < 1e-3, `${a} != ${b}`));
+  const q = [[.2, .1], [.6, .2], [.7, .6], [.3, .5]], r = V.frame(q), old = [.2, .1, .4, .3]; near(r.slice(0, 4), [.2, .1, .5, .5]); assert.deepEqual(V.corners(r), q); near(V.corners(old).flat(), [.2, .1, .6, .1, .6, .4, .2, .4]);
+  const f = V.into(r), g = V.into(old); near(f(0, 0), q[0]); near(f(1, 0), q[1]); near(f(1, 1), q[2]); near(f(0, 1), q[3]); near(g(.5, .5), [.4, .25]); near(V.wide(old)(0, 1), [.192, .418]);
+  assert(V.within(r, .45, .35)); assert(!V.within(r, .22, .45)); assert(!V.within(r, .68, .15)); assert(V.within(old, .22, .39)); assert(!V.within(old, .19, .2));
+  const P = V.spots(null, 480, 270, r, 3); assert.equal(P.length, 6); for (let i = 0; i < 6; i += 2) assert(V.within(r, P[i], P[i + 1]));
+});

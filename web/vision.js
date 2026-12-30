@@ -20,6 +20,12 @@ const Vision = (() => {
     return Math.max(.4, Math.min(2.5, (d(q[0], q[3]) + d(q[1], q[2])) / (d(q[0], q[1]) + d(q[3], q[2]))));
   }
   const mul = (m, u, v) => { const z = m[6] * u + m[7] * v + 1; return [(m[0] * u + m[1] * v + m[2]) / z, (m[3] * u + m[4] * v + m[5]) / z]; };
+  /* กรอบช่อง: [x, y, กว้าง, สูง] หรือต่อท้ายด้วยมุมทั้งสี่ (ซ้ายบน ขวาบน ขวาล่าง ซ้ายล่าง) เมื่อช่องเอียงตามมุมกล้อง สี่ค่าแรกคือกล่องที่ครอบมุมทั้งหมด */
+  const corners = r => r.length === 12 ? [[r[4], r[5]], [r[6], r[7]], [r[8], r[9]], [r[10], r[11]]] : [[r[0], r[1]], [r[0] + r[2], r[1]], [r[0] + r[2], r[1] + r[3]], [r[0], r[1] + r[3]]];
+  const frame = q => { const X = q.map(p => p[0]), Y = q.map(p => p[1]), x = Math.min(...X), y = Math.min(...Y); return [x, y, Math.max(...X) - x, Math.max(...Y) - y, ...q.flat()].map(v => +v.toFixed(4)); };
+  const into = r => { const m = r.length === 12 && solve(corners(r)); return m ? (u, v) => mul(m, u, v) : (u, v) => [r[0] + r[2] * u, r[1] + r[3] * v]; }; // พิกัดในช่อง 0..1 -> พิกัดบนภาพชั้น
+  const wide = r => { const f = into(r); return (u, v) => f(u * 1.04 - .02, v * 1.06); }; // เผื่อขอบเล็กน้อยสำหรับภาพช่อง
+  const within = (r, x, y) => { if (!(x >= r[0] && y >= r[1] && x <= r[0] + r[2] && y <= r[1] + r[3])) return false; const q = corners(r); return r.length < 12 || q.every((p, i) => { const n = q[(i + 1) % 4]; return (n[0] - p[0]) * (y - p[1]) - (n[1] - p[1]) * (x - p[0]) >= 0; }); };
   function rectify(cv, quad, h, H) {
     // ย่อก่อนให้ใกล้ขนาดปลายทาง ลดจุดรบกวน
     const k = Math.min(1, VW * 2 / cv.width), s = mk(Math.round(cv.width * k), Math.round(cv.height * k));
@@ -35,10 +41,10 @@ const Vision = (() => {
     }
     oc.putImageData(O, 0, 0); return out;
   }
-  // ภาพช่องเดียวความละเอียดสูงจากรูปต้นฉบับ (r = กรอบ 0..1 บนภาพชั้น)
+  // ภาพช่องเดียวความละเอียดสูงจากรูปต้นฉบับ ดัดให้ตรงถ้าช่องเอียง (r = กรอบบนภาพชั้น)
   function slot(cv, quad, H, r, ar, W) {
-    const h = Math.max(60, Math.min(1400, Math.round(W * r[3] * ar / r[2]))), S = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data, w = cv.width, q = cv.height, m = solve(quad.map(p => [p[0] * (w - 1), p[1] * (q - 1)])), out = mk(W, h), c = out.getContext('2d'), O = c.createImageData(W, h);
-    for (let y = 0; y < h; y++) for (let x = 0; x < W; x++) { let u = r[0] + r[2] * x / (W - 1), v = r[1] + r[3] * y / (h - 1); if (H) [u, v] = mul(H, u, v); const [a, b] = mul(m, u, v), j = (y * W + x) * 4; O.data[j + 3] = 255; if (!(a >= 0 && b >= 0 && a < w - 1 && b < q - 1)) { O.data[j] = O.data[j + 1] = O.data[j + 2] = 128; continue; } const X = a | 0, Y = b | 0, f = a - X, g = b - Y, i = (Y * w + X) * 4; for (let k = 0; k < 3; k++) O.data[j + k] = (S[i + k] * (1 - f) + S[i + 4 + k] * f) * (1 - g) + (S[i + w * 4 + k] * (1 - f) + S[i + w * 4 + 4 + k] * f) * g; }
+    const h = Math.max(60, Math.min(1400, Math.round(W * r[3] * ar / r[2]))), S = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data, w = cv.width, q = cv.height, m = solve(quad.map(p => [p[0] * (w - 1), p[1] * (q - 1)])), out = mk(W, h), c = out.getContext('2d'), O = c.createImageData(W, h), at = wide(r);
+    for (let y = 0; y < h; y++) for (let x = 0; x < W; x++) { let [u, v] = at(x / (W - 1), y / (h - 1)); if (H) [u, v] = mul(H, u, v); const [a, b] = mul(m, u, v), j = (y * W + x) * 4; O.data[j + 3] = 255; if (!(a >= 0 && b >= 0 && a < w - 1 && b < q - 1)) { O.data[j] = O.data[j + 1] = O.data[j + 2] = 128; continue; } const X = a | 0, Y = b | 0, f = a - X, g = b - Y, i = (Y * w + X) * 4; for (let k = 0; k < 3; k++) O.data[j + k] = (S[i + k] * (1 - f) + S[i + 4 + k] * f) * (1 - g) + (S[i + w * 4 + k] * (1 - f) + S[i + w * 4 + 4 + k] * f) * g; }
     c.putImageData(O, 0, 0); return out;
   }
   function px(cv) { // blur 3x3 สองรอบ
@@ -92,7 +98,9 @@ const Vision = (() => {
   function analyse(cur, ref, rects) { // cur ต้องจัดตำแหน่งมาแล้ว
     const w = ref.width, h = ref.height, A = px(ref), B = px(cur), inn = cur.inside || new Uint8Array(w * h).fill(1), mask = new Uint8Array(w * h);
     const R = rects.map(([x, y, rw, rh]) => [Math.round(x * w), Math.round(y * h), Math.min(w, Math.round((x + rw) * w)), Math.min(h, Math.round((y + rh) * h))]);
-    for (const [a, b, c, d] of R) for (let y = b; y < d; y++) mask.fill(1, y * w + a, y * w + c);
+    // จุดบนภาพของแต่ละตำแหน่งในช่อง ช่องที่เอียงจะเดินตามแนวเอียงของช่อง
+    const spot = R.map(([a, b, c, d], k) => { if (rects[k].length < 12) return (x, y) => y * w + x; const f = into(rects[k]), W = c - a, t = new Int32Array(W * (d - b)); for (let y = b; y < d; y++) for (let x = a; x < c; x++) { const [u, v] = f((x - a + .5) / W, (y - b + .5) / (d - b)); t[(y - b) * W + x - a] = Math.max(0, Math.min(h - 1, v * h | 0)) * w + Math.max(0, Math.min(w - 1, u * w | 0)); } return (x, y) => t[(y - b) * W + x - a]; });
+    R.forEach(([a, b, c, d], k) => { for (let y = b; y < d; y++) for (let x = a; x < c; x++) if (rects[k].length < 12 || within(rects[k], (x + .5) / w, (y + .5) / h)) mask[y * w + x] = 1; });
     // ปรับสว่างและคอนทราสต์ทีละสี ใช้ทุกจุดแต่ตัดจุดที่ต่างมาก (ของที่วางเพิ่ม)
     const fit = [0, 1, 2].map(c => {
       // ลองจากจุดนอกช่อง (ไม่มีของ) และจากทุกจุด แล้วเลือกเส้นที่อธิบายภาพได้มากที่สุด
@@ -109,9 +117,9 @@ const Vision = (() => {
     const ch = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x, X = Math.max(0, Math.min(gw - 1.001, (x + .5) * gw / w - .5)), Y = Math.max(0, Math.min(gh - 1.001, (y + .5) * gh / h - .5)); let s = 0; for (let c = 0; c < 3; c++) s += (lp[i * 3 + c] - at(G[c], gw, gh, X, Y)) ** 2; ch[i] = inn[i] && Math.sqrt(s) > 15 ? 1 : 0; if (!mask[i] && inn[i]) { on++; o += ch[i]; } }
     // ตัดจุดเล็กและขอบบาง ๆ ที่เหลือจากการวางภาพทับ
     const den = box(Float32Array.from(ch), w, h, 2); for (let i = 0; i < ch.length; i++) ch[i] = den[i] > .6 ? 1 : 0;
-    const fill = [], seen = [], area = []; for (const [a, b, c, d] of R) {
-      const H = d - b, t = b + Math.round(H * .2), need = Math.max(5, H * .1); let n = 0, s = 0; for (let y = b; y < d; y++) for (let x = a; x < c; x++) s += inn[y * w + x]; seen.push(s / H / (c - a));
-      for (let x = a; x < c; x++) { let run = 0, best = 0; for (let y = t; y < d; y++) { run = ch[y * w + x] ? run + 1 : 0; if (run > best) best = run; } if (best >= need) n++; } fill.push(n / (c - a)); let k = 0; for (let y = b; y < d; y++) for (let x = a; x < c; x++) k += ch[y * w + x]; area.push(k / H / (c - a));
+    const fill = [], seen = [], area = []; for (const [j, [a, b, c, d]] of R.entries()) {
+      const at = spot[j], H = d - b, t = b + Math.round(H * .2), need = Math.max(5, H * .1); let n = 0, s = 0; for (let y = b; y < d; y++) for (let x = a; x < c; x++) s += inn[at(x, y)]; seen.push(s / H / (c - a));
+      for (let x = a; x < c; x++) { let run = 0, best = 0; for (let y = t; y < d; y++) { run = ch[at(x, y)] ? run + 1 : 0; if (run > best) best = run; } if (best >= need) n++; } fill.push(n / (c - a)); let k = 0; for (let y = b; y < d; y++) for (let x = a; x < c; x++) k += ch[at(x, y)]; area.push(k / H / (c - a));
     }
     const k = (fit[0][0] + fit[1][0] + fit[2][0]) / 3; return { ok: k > .33 && k < 3 && (on < w * h * .04 || o / on < .35), outside: on ? o / on : 0, fill, seen, area, ch };
   }
@@ -120,8 +128,8 @@ const Vision = (() => {
   /* วางจุดนับ n จุดให้กระจายตามก้อนของที่เห็นในช่อง (ค่าประมาณ ใช้ช่วยดู) คืน [x,y,...] เป็นสัดส่วนของภาพชั้น */
   function spots(ch, w, h, r, n) {
     if (!(n > 0)) return []; const P = [], a = Math.round(r[0] * w), b = Math.round(r[1] * h), c = Math.min(w, Math.round((r[0] + r[2]) * w)), d = Math.min(h, Math.round((r[1] + r[3]) * h));
-    if (ch) for (let x = a; x < c; x += 2) for (let y = b; y < d; y += 2) if (ch[y * w + x]) P.push([x, y]);
-    let C = Array.from({ length: n }, (_, i) => P.length >= n * 4 ? P[Math.floor((i + .5) * P.length / n)] : [a + (c - a) * (i + .5) / n, b + (d - b) * .7]);
+    if (ch) for (let x = a; x < c; x += 2) for (let y = b; y < d; y += 2) if (ch[y * w + x] && within(r, x / w, y / h)) P.push([x, y]);
+    const f = into(r); let C = Array.from({ length: n }, (_, i) => P.length >= n * 4 ? P[Math.floor((i + .5) * P.length / n)] : (([x, y]) => [x * w, y * h])(f((i + .5) / n, .7)));
     if (P.length >= n * 4) for (let t = 0; t < 12; t++) { const S = C.map(() => [0, 0, 0]); for (const p of P) { let k = 0, m = Infinity; C.forEach((q, i) => { const e = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2; if (e < m) { m = e; k = i; } }); S[k][0] += p[0]; S[k][1] += p[1]; S[k][2]++; } C = C.map((q, i) => S[i][2] ? [S[i][0] / S[i][2], S[i][1] / S[i][2]] : q); }
     return C.sort((p, q) => p[0] - q[0]).flatMap(p => [+(p[0] / w).toFixed(3), +(p[1] / h).toFixed(3)]);
   }
@@ -142,5 +150,5 @@ const Vision = (() => {
     for (const [, x, y] of C.slice(0, 6)) for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const v = at(x + i, y + j, 1); if (v > best[0]) best = [v, x + i, y + j]; }
     return { s: best[0], x: best[1] / w, y: best[2] / h };
   }
-  return { VW, mk, convex, aspect, rectify, slot, align, locate, analyse, estimate, spots, moved, offset };
+  return { VW, mk, convex, aspect, rectify, slot, align, locate, analyse, estimate, spots, moved, offset, corners, frame, into, wide, within };
 })();

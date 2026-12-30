@@ -34,12 +34,12 @@ const PROMPT = `แต่ละภาพคือหนึ่งช่องข�
 ตัวอย่าง: [{"image":1,"items":[[12,80],[40,78]],"sure":true}]
 ภาพทั้งหมด:
 `;
-const slotBox = ([x, y, w, h]) => [x - w * .02, y, w * 1.04, h * 1.06], blobOf = u => { const b = atob(u.split(',')[1]), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return new Blob([a], { type: 'image/jpeg' }); };
+const blobOf = u => { const b = atob(u.split(',')[1]), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return new Blob([a], { type: 'image/jpeg' }); };
 const small = c => { const o = Vision.mk(700, Math.round(700 * c.height / c.width)); o.getContext('2d').drawImage(c, 0, 0, o.width, o.height); return o.toDataURL('image/jpeg', .8); };
 async function learn(code, n) { // จำภาพช่องล่าสุดเป็นตัวอย่างของรุ่นนี้
   const last = lastOf(items[code]);
   if (!(n > 0) || !last || last.v !== 3 || !last.rects[code] || !(last.seen[code] && last.seen[code].n)) return false; let img = cam.shotAt === last.at && cam.crops && cam.crops[code];
-  if (!img) { const i = await loadImg(last.img), [x, y, w, h] = slotBox(last.rects[code]), c = Vision.mk(700, Math.round(700 * h * i.naturalHeight / (w * i.naturalWidth))); c.getContext('2d').drawImage(i, x * i.naturalWidth, y * i.naturalHeight, w * i.naturalWidth, h * i.naturalHeight, 0, 0, c.width, c.height); img = c.toDataURL('image/jpeg', .85); }
+  if (!img) { const i = await loadImg(last.img), o = Vision.mk(i.naturalWidth, i.naturalHeight); o.getContext('2d').drawImage(i, 0, 0); const c = Vision.slot(o, [[0, 0], [1, 0], [1, 1], [0, 1]], null, last.rects[code], o.height / o.width, 700); img = c.toDataURL('image/jpeg', .85); }
   await db.doc('examples/' + code).set({ n, img, at: Date.now() }); return true;
 }
 const aiWhy = e => (e && e.th) || 'Claude นับไม่สำเร็จ ลองใหม่ หรือใช้ตรวจแบบเร็ว';
@@ -51,14 +51,14 @@ async function aiCount(shot, L, use, ar) { // คืนรายการ { n, p
   cam.crops = {}; let p = 0;
   for (const part of parts) {
     say(`Claude กำลังนับ ${p + 1}-${p + part.length} จาก ${use.length} ช่อง อาจใช้เวลาถึง 1 นาที`); clearTimeout(mt); p += part.length;
-    const R = part.map(i => slotBox(i.rect)), cvs = R.map(r => Vision.slot(shot, L.q, L.H, r, ar, 1000)), images = await Promise.all(cvs.map(c => new Promise(k => c.toBlob(k, 'image/jpeg', .9)))); part.forEach((i, k) => cam.crops[i.code] = small(cvs[k]));
+    const R = part.map(i => i.rect), cvs = R.map(r => Vision.slot(shot, L.q, L.H, r, ar, 1000)), images = await Promise.all(cvs.map(c => new Promise(k => c.toBlob(k, 'image/jpeg', .9)))); part.forEach((i, k) => cam.crops[i.code] = small(cvs[k]));
     let q = part.map((i, k) => `ภาพ ${k + 1}: รุ่น ${i.code}` + (i.look ? ` หนึ่งชิ้นของรุ่นนี้คือ ${JSON.stringify(String(i.look).slice(0, 200))}` : '')).join('\n');
     if (max > 1) for (const i of part) if (ex[i.code]) { images.push(blobOf(ex[i.code].img)); q += `\nภาพ ${images.length}: ตัวอย่างอ้างอิง ไม่ต้องนับและไม่ต้องตอบ เป็นช่องของรุ่น ${i.code} ที่ผู้ใช้นับของจริงแล้วว่ามี ${ex[i.code].n} ชิ้นพอดี ใช้ดูว่าหนึ่งชิ้นของรุ่นนี้หน้าตาอย่างไรและกว้างเท่าไร แล้วนับภาพช่องของรุ่นนี้ตามเกณฑ์เดียวกัน`; }
     let a; try { a = await sample.json(PROMPT + q + `\nตอบเฉพาะภาพ 1 ถึง ${part.length}`, { images, cache: false }); } catch (e) { throw E(aiWhy(e)); }
     if (!Array.isArray(a) && part.length === 1) a = [a];
     part.forEach((i, k) => {
       const o = Array.isArray(a) && (a.find(x => x && x.image === k + 1) || (a.length === part.length ? a[k] : null)); if (!o || !Array.isArray(o.items) || o.items.length > 200) throw E('Claude ตอบไม่ครบทุกช่อง ลองใหม่อีกครั้ง');
-      const [x, y, w, h] = R[k], pts = o.items.filter(q => Array.isArray(q) && q.length > 1 && q.every(Number.isFinite)).map(q => [x + w * q[0] / 100, y + h * q[1] / 100].map(v => +Math.max(0, Math.min(1, v)).toFixed(3))); if (pts.length !== o.items.length) throw E('Claude ตอบผิดรูปแบบ ลองใหม่อีกครั้ง');
+      const f = Vision.wide(R[k]), pts = o.items.filter(q => Array.isArray(q) && q.length > 1 && q.every(Number.isFinite)).map(q => f(q[0] / 100, q[1] / 100).map(v => +Math.max(0, Math.min(1, v)).toFixed(3))); if (pts.length !== o.items.length) throw E('Claude ตอบผิดรูปแบบ ลองใหม่อีกครั้ง');
       out.push({ n: pts.length, pts: pts.flat(), sure: o.sure !== false });
     });
   } return out;
@@ -342,16 +342,17 @@ V.shelf = () => {
     const cv = el('canvas'), pad = el('div', { className: 'tap' }, cv), cnt = el('strong', { ariaLive: 'polite' }), my = ed; loadImg(last.img).then(m => { const w = m.naturalWidth, h = m.naturalHeight; cv.width = 900; cv.height = Math.round(900 * H * h / (W * w)); const c = cv.getContext('2d'); c.imageSmoothingQuality = 'high'; c.drawImage(m, X * w, Y * h, W * w, H * h, 0, 0, cv.width, cv.height); }).catch(() => { });
     const paint = () => { pad.querySelectorAll('.dot').forEach(d => d.remove()); for (let k = 0; k < my.pts.length; k += 2) { const b = dot((my.pts[k] - X) / W, (my.pts[k + 1] - Y) / H, k / 2 + 1, true, 'button'); b.type = 'button'; b.ariaLabel = `ลบจุดที่ ${k / 2 + 1}`; b.onclick = e => { e.stopPropagation(); my.pts.splice(k, 2); paint(); }; pad.append(b); } cnt.textContent = `นับได้ ${my.pts.length / 2} ชิ้น`; less.disabled = !my.pts.length; };
     const add = (x, y) => { if (my.pts.length >= 400) throw E('ใส่ได้ไม่เกิน 200 ชิ้น'); my.pts.push(+x.toFixed(3), +y.toFixed(3)); paint(); };
-    const more_ = btn('เพิ่ม 1 จุด', () => { let best = [r[0] + r[2] / 2, r[1] + r[3] / 2], far = -1; for (let a = 1; a < 12; a++) for (const b of [.35, .55, .75]) { const p = [r[0] + r[2] * a / 12, r[1] + r[3] * b]; let m = 9; for (let k = 0; k < my.pts.length; k += 2) m = Math.min(m, Math.hypot(p[0] - my.pts[k], p[1] - my.pts[k + 1])); if (m > far + 1e-9) { far = m; best = p; } } add(...best); }, 'alt'), less = btn('ลบ 1 จุด', () => { my.pts.splice(-2); paint(); }, 'alt');
+    const more_ = btn('เพิ่ม 1 จุด', () => { const f = Vision.into(r); let best = f(.5, .5), far = -1; for (let a = 1; a < 12; a++) for (const b of [.35, .55, .75]) { const p = f(a / 12, b); let m = 9; for (let k = 0; k < my.pts.length; k += 2) m = Math.min(m, Math.hypot(p[0] - my.pts[k], p[1] - my.pts[k + 1])); if (m > far + 1e-9) { far = m; best = p; } } add(...best); }, 'alt'), less = btn('ลบ 1 จุด', () => { my.pts.splice(-2); paint(); }, 'alt');
     pad.onclick = e => { const q = pad.getBoundingClientRect(); add(X + W * (e.clientX - q.left) / q.width, Y + H * (e.clientY - q.top) / q.height); }; paint();
     return el('div', { className: 'edbox', id: 'ed' }, el('p', {}, 'แตะที่หมึกเพื่อเพิ่มจุด แตะที่จุดเพื่อลบ ให้หมึกหนึ่งชิ้นมีหนึ่งจุด'), fresh ? el('p', { className: 'bad' }, 'กล้องเพิ่งตรวจใหม่ ดูจุดอีกครั้งก่อนบันทึก') : '', pad, el('div', { className: 'btns' }, less, more_, cnt), el('div', { className: 'btns' }, btn('บันทึกจำนวน', async () => { await teach(i, my.pts); ed = null; drawRes(); }), btn('ยกเลิก', () => { ed = null; drawRes(); }, 'alt')));
   };
   const BY = { ai: 'Claude นับ', user: 'คุณนับเอง', area: 'วัดจากพื้นที่', rough: 'ประมาณคร่าว ๆ' };
+  const poly = (r, c, f) => `<polygon points="${Vision.corners(r).map(p => p.map(Number).join()).join(' ')}" fill="${f}" stroke="${c}" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
   const drawRes = () => {
     if (!last) return res.replaceChildren(el('h2', {}, 'ผลตรวจล่าสุด'), el('p', {}, 'ยังไม่เคยตรวจ'));
     const img = el('img', { src: /^data:image\/jpeg;base64,/.test(last.img) ? last.img : '', alt: 'ภาพชั้นพร้อมจำนวนที่กล้องเห็นแต่ละช่อง' }), box = el('div', { className: 'shot' }, img), v3 = last.v === 3, L = v3 ? list().filter(i => here(i) && last.seen[i.code]) : [];
-    for (const i of L) { const r = last.rects[i.code], o = last.seen[i.code], m = last.miss[i.code] && !(i.counted > last.at); if (!r) continue; box.append(el('div', { className: 'fr' + (m ? ' bad' : ''), style: `left:${r[0] * 100}%;top:${r[1] * 100}%;width:${r[2] * 100}%;height:${r[3] * 100}%` }, el('span', {}, `${i.name}: ${o.n}`))); for (let k = 0; o.pts && k < o.pts.length; k += 2) box.append(dot(o.pts[k], o.pts[k + 1], k / 2 + 1, o.n <= 12)); }
-    if (ed && !L.some(i => i.code === ed.code)) ed = null; const can = canEdit(); if (can) { box.classList.add('can'); box.onclick = e => { const q = box.getBoundingClientRect(), x = (e.clientX - q.left) / q.width, y = (e.clientY - q.top) / q.height, i = L.find(i => { const r = last.rects[i.code]; return r && x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]; }); if (i) openEd(i); }; }
+    for (const i of L) { const r = last.rects[i.code], o = last.seen[i.code], m = last.miss[i.code] && !(i.counted > last.at); if (!r) continue; if (r.length === 12) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 1 1'); s.setAttribute('preserveAspectRatio', 'none'); s.innerHTML = poly(r, m ? '#cf0a68' : '#0089bd', 'none'); box.append(s, el('div', { className: 'fr q' + (m ? ' bad' : ''), style: `left:${r[4] * 100}%;top:${r[5] * 100}%` }, el('span', {}, `${i.name}: ${o.n}`))); } else box.append(el('div', { className: 'fr' + (m ? ' bad' : ''), style: `left:${r[0] * 100}%;top:${r[1] * 100}%;width:${r[2] * 100}%;height:${r[3] * 100}%` }, el('span', {}, `${i.name}: ${o.n}`))); for (let k = 0; o.pts && k < o.pts.length; k += 2) box.append(dot(o.pts[k], o.pts[k + 1], k / 2 + 1, o.n <= 12)); }
+    if (ed && !L.some(i => i.code === ed.code)) ed = null; const can = canEdit(); if (can) { box.classList.add('can'); box.onclick = e => { const q = box.getBoundingClientRect(), x = (e.clientX - q.left) / q.width, y = (e.clientY - q.top) / q.height, i = L.find(i => { const r = last.rects[i.code]; return r && Vision.within(r, x, y); }); if (i) openEd(i); }; }
     res.replaceChildren(el('h2', {}, 'ผลตรวจล่าสุด'), el('p', { className: 'sub' }, `${when(last.at)}: ${last.msg}`), box, ...(v3 && !L.length ? [el('p', {}, 'ยังไม่มีจำนวน เปิดกล้องแล้วกดตรวจหนึ่งครั้งเพื่อเริ่ม')] : v3 ? [el('p', { className: 'sub' }, 'จุดเหลืองหนึ่งจุดคือหมึกหนึ่งชิ้นที่ระบบนับ ตำแหน่งจุดเป็นค่าประมาณ' + (can ? ' ถ้าจุดขาดหรือเกิน แตะช่องนั้นในรูปเพื่อแก้' : '')), el('h3', {}, 'จำนวนที่กล้องเห็น'), ...L.map(i => {
       const o = last.seen[i.code], on = ed && ed.code === i.code && can, m = last.miss[i.code] && !(i.counted > last.at);
       return el('div', { className: 'it lb' }, chip(i), el('span', {}, `${i.name} เห็น ${o.n} ชิ้น`, el('small', {}, `ยอดในระบบ ${i.qty} (${BY[o.by]}${o.sure === false ? ' ไม่ค่อยชัด ช่วยดูในรูป' : ''})`)), m ? recount(i) : null, can && !on ? btn('แก้จุดนับ', () => openEd(i), 'alt') : null, on ? editor(i) : null);
@@ -438,12 +439,23 @@ V.shelf = () => {
     if (!conf || conf.sim || !conf.ref || !admin()) return slots.replaceChildren();
     const L = list(), nm = Object.fromEntries(views().map(v => [v.id, v.name])), my = vw; if (!L.length) return slots.replaceChildren(el('h2', {}, 'ตีกรอบช่อง'), el('a', { href: '#items' }, 'เพิ่มรุ่นหมึกก่อน'));
     const cv = el('canvas', { width: Vision.VW, height: conf.h }), sv = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), st = el('div', { className: 'stage' }, cv, sv), sel = el('select', { id: 'slot' }, ...L.map(i => el('option', { value: i.code }, i.name + (!i.rect ? ' (ยังไม่มีกรอบ)' : here(i) ? '' : ` (อยู่ที่ ${nm[Rules.viewOf(i)] || 'ชั้นอื่น'})`)))); sv.setAttribute('viewBox', '0 0 1 1'); sv.setAttribute('preserveAspectRatio', 'none'); const first = L.find(i => !i.rect) || L.find(here); if (first) sel.value = first.code;
-    let s, b; const rc = (r, c, f) => `<rect x="${+r[0]}" y="${+r[1]}" width="${+r[2]}" height="${+r[3]}" fill="${f}" stroke="${c}" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
-    const dr = () => sv.innerHTML = list().filter(i => here(i) && !(b && i.code === sel.value)).map(i => rc(i.rect, i.code === sel.value ? '#ff2d8f' : '#0089bd', i.code === sel.value ? '#ff2d8f33' : 'none')).join('') + (b ? rc(b, '#ff2d8f', '#ffd21f66') : '');
-    const at = e => { const r = st.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height].map(v => Math.max(0, Math.min(1, v))); };
-    st.onpointerdown = e => { st.setPointerCapture(e.pointerId); s = at(e); }; st.onpointermove = e => { if (!s) return; const p = at(e); b = [Math.min(s[0], p[0]), Math.min(s[1], p[1]), Math.abs(s[0] - p[0]), Math.abs(s[1] - p[1])]; dr(); }; st.onpointerup = st.onpointercancel = () => s = null; sel.onchange = () => { b = null; dr(); };
-    slots.replaceChildren(el('h2', {}, 'ตีกรอบช่อง'), el('p', {}, 'เลือกรุ่น แล้วลากกรอบรอบพื้นที่วางของในช่องนั้น ไม่รวมขอบชั้นและป้าย'), el('label', { htmlFor: 'slot' }, 'รุ่นหมึก'), sel, st, btn('บันทึกกรอบ', async () => { if (!b || b[2] < .03 || b[3] < .03) throw E('ลากกรอบบนภาพก่อน'); const c = sel.value; await db.doc('items/' + c).update({ rect: b, area: null, view: my }); say('บันทึกกรอบแล้ว'); }));
-    dr(); try { cv.getContext('2d').drawImage(await loadImg(conf.ref), 0, 0, cv.width, cv.height); } catch { }
+    let pic, s, b, g = -1, off = [0, 0], Z = [0, 0, 1, 1]; const cur_ = () => { const i = items[sel.value]; return b || (i && here(i) ? i.rect : null); };
+    const dr = () => { // Z = ส่วนของภาพที่แสดงอยู่ (ขยายเพื่อปรับมุมได้)
+      sv.setAttribute('viewBox', Z.join(' ')); sv.style.overflow = Z[2] < 1 ? 'hidden' : ''; const r = cur_(), k = (st.clientWidth || 1) / (st.clientHeight || 1), R = Z[2] * 11 / (st.clientWidth || 400);
+      sv.innerHTML = list().filter(i => here(i) && i.code !== sel.value).map(i => poly(i.rect, '#0089bd', 'none')).join('') + (r ? poly(r, '#ff2d8f', b ? '#ffd21f14' : '#ff2d8f14') + (s ? '' : Vision.corners(r).map(p => `<ellipse cx="${+p[0]}" cy="${+p[1]}" rx="${R}" ry="${R * k * Z[3] / Z[2]}" fill="#ffd21f" stroke="#17181c" stroke-width="2" vector-effect="non-scaling-stroke"/>`).join('')) : '');
+      zoom.disabled = !r && Z[2] === 1; zoom.textContent = Z[2] < 1 ? 'ดูทั้งชั้น' : 'ขยายเพื่อปรับมุม';
+    };
+    const show = z => { Z = z; if (pic) { const c = cv.getContext('2d'), w = pic.naturalWidth, h = pic.naturalHeight; c.imageSmoothingQuality = 'high'; c.drawImage(pic, Z[0] * w, Z[1] * h, Z[2] * w, Z[3] * h, 0, 0, cv.width, cv.height); } dr(); };
+    const near = () => { const r = cur_(); if (!r) return; const z = Math.min(1, Math.max(r[2], r[3]) * 1.7), lim = v => Math.max(0, Math.min(1 - z, v - z / 2)); show([lim(r[0] + r[2] / 2), lim(r[1] + r[3] / 2), z, z]); };
+    const zoom = btn('ขยายเพื่อปรับมุม', () => Z[2] < 1 ? show([0, 0, 1, 1]) : near(), 'alt');
+    const at = e => { const r = st.getBoundingClientRect(); return [Z[0] + Z[2] * (e.clientX - r.left) / r.width, Z[1] + Z[3] * (e.clientY - r.top) / r.height].map(v => Math.max(0, Math.min(1, v))); };
+    st.onpointerdown = e => { // จับใกล้จุดเหลือง = ปรับมุม ที่อื่น = ลากกรอบใหม่ (ตอนขยายอยู่ปรับมุมได้อย่างเดียว)
+      const p = at(e), r = cur_(), q = st.getBoundingClientRect(); g = -1; if (r) { const d = Vision.corners(r).map(c => Math.hypot((c[0] - p[0]) / Z[2] * q.width, (c[1] - p[1]) / Z[3] * q.height)), m = Math.min(...d); if (m < (Z[2] < 1 ? 60 : 16)) { g = d.indexOf(m); const c = Vision.corners(r)[g]; off = [c[0] - p[0], c[1] - p[1]]; } }
+      if (g < 0 && Z[2] < 1) return; st.setPointerCapture(e.pointerId); if (g < 0) s = p; };
+    st.onpointermove = e => { const p = at(e); if (g >= 0) { const q = Vision.corners(cur_()); q[g] = p.map((v, i) => Math.max(0, Math.min(1, v + off[i]))); if (Vision.convex(q)) { b = Vision.frame(q); dr(); } return; } if (!s) return; b = [Math.min(s[0], p[0]), Math.min(s[1], p[1]), Math.abs(s[0] - p[0]), Math.abs(s[1] - p[1])]; dr(); };
+    st.onpointerup = st.onpointercancel = () => { const made = s && b; s = null; g = -1; if (made && b[2] >= .03 && b[3] >= .03) near(); else { if (made) b = null; dr(); } }; sel.onchange = () => { b = null; show([0, 0, 1, 1]); };
+    slots.replaceChildren(el('h2', {}, 'ตีกรอบช่อง'), el('p', {}, 'เลือกรุ่น แล้วลากกรอบรอบพื้นที่วางของในช่องนั้น ไม่รวมขอบชั้นและป้าย ถ้าช่องในภาพเอียง ภาพจะขยายให้ลากจุดเหลืองทั้งสี่ไปที่มุมช่อง'), el('label', { htmlFor: 'slot' }, 'รุ่นหมึก'), sel, st, el('div', { className: 'btns' }, btn('บันทึกกรอบ', async () => { if (!b || b[2] < .03 || b[3] < .03) throw E('ลากกรอบหรือปรับมุมบนภาพก่อน'); const c = sel.value; await db.doc('items/' + c).update({ rect: b, area: null, view: my }); say('บันทึกกรอบแล้ว'); }), zoom));
+    try { pic = await loadImg(conf.ref); } catch { } show([0, 0, 1, 1]);
   };
   // แถบเลือกชั้น กล้องตัวเดียวหมุนไปดูได้หลายชั้น
   const tabs = el('section', { className: 'views' }); let tabSig;
