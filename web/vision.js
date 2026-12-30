@@ -130,6 +130,28 @@ const Vision = (() => {
     }
     const k = (fit[0][0] + fit[1][0] + fit[2][0]) / 3; return { ok: k > .33 && k < 3 && (on < w * h * .04 || o / on < .35), outside: on ? o / on : 0, fill, seen, area, blob, ch };
   }
+  /* ลบของออกจากภาพ: แต่ละก้อนที่ทาไว้ หาส่วนอื่นของภาพที่ขอบรอบ ๆ เหมือนกันที่สุด (มักเป็นช่องว่างข้าง ๆ) มาวางแทน แล้วปรับสีให้ต่อเนื่อง */
+  function heal(cv, mark) {
+    const { width: w, height: h } = cv, out = mk(w, h), c = out.getContext('2d'); c.drawImage(cv, 0, 0); const I = c.getImageData(0, 0, w, h), D = I.data, S = D.slice(), m = new Uint8Array(w * h), done = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (mark[y * w + x]) for (let b = Math.max(0, y - 2); b <= Math.min(h - 1, y + 2); b++) for (let a = Math.max(0, x - 2); a <= Math.min(w - 1, x + 2); a++) m[b * w + a] = 1;
+    const thin = (P, n) => P.length <= n ? P : Array.from({ length: n }, (_, i) => P[Math.floor((i + .5) * P.length / n)]);
+    const wait = m.slice(), jobs = []; // ก้อนกว้างแบ่งเป็นแถบตั้ง ทำจากริมเข้ากลาง แนวขอบชั้นจะต่อกันพอดี
+    for (let k = 0; k < m.length; k++) if (m[k] && !done[k]) {
+      const P = [], Q = [k]; done[k] = 1; let x0 = w, x1 = 0; while (Q.length) { const i = Q.pop(), x = i % w, y = i / w | 0; P.push([x, y]); x0 = Math.min(x0, x); x1 = Math.max(x1, x); for (const [a, b] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) if (a >= 0 && b >= 0 && a < w && b < h && m[b * w + a] && !done[b * w + a]) { done[b * w + a] = 1; Q.push(b * w + a); } }
+      const n = Math.max(1, Math.round((x1 - x0 + 1) / 18)), L = Array.from({ length: n }, () => []); for (const p of P) L[Math.min(n - 1, Math.floor((p[0] - x0) * n / (x1 - x0 + 1)))].push(p); for (let i = 0, j = n - 1; i <= j; i++, j--) { jobs.push(L[i]); if (j > i) jobs.push(L[j]); }
+    }
+    for (const P of jobs) { if (!P.length) continue;
+      const ring = new Set(), box = P.reduce((r, [x, y]) => [Math.min(r[0], x), Math.min(r[1], y), Math.max(r[2], x), Math.max(r[3], y)], [w, h, 0, 0]), [x0, y0, x1, y1] = box; for (const [x, y] of P) for (const d of [1, 3, 5]) for (const [a, b] of [[x - d, y], [x + d, y], [x, y - d], [x, y + d]]) if (a >= 0 && b >= 0 && a < w && b < h && !wait[b * w + a]) ring.add(b * w + a);
+      const E = thin([...ring].sort((a, b) => a - b).map(i => [i % w, i / w | 0]), 160), T = thin(P, 160); if (!E.length) return null;
+      const cost = (dx, dy, lim) => { if (x0 + dx < 0 || y0 + dy < 0 || x1 + dx >= w || y1 + dy >= h) return Infinity; for (const [x, y] of T) if (m[(y + dy) * w + x + dx]) return Infinity; let s = 0, n = 0; for (const [x, y] of E) { const a = x + dx, b = y + dy; if (a < 0 || b < 0 || a >= w || b >= h || m[b * w + a]) { s += 60; continue; } const i = (y * w + x) * 4, j = (b * w + a) * 4; s += Math.min(150, Math.abs(D[i] - S[j]) + Math.abs(D[i + 1] - S[j + 1]) + Math.abs(D[i + 2] - S[j + 2])); if (!(++n & 15) && s / E.length > lim) return Infinity; } return s / E.length + (Math.abs(dx) / w + Math.abs(dy) / h * 2) * 8; };
+      let top = [[Infinity]]; for (let dy = -y0; dy + y1 < h; dy += 2) for (let dx = -x0; dx + x1 < w; dx += 2) { const v = cost(dx, dy, top[top.length - 1][0]); if (v < top[top.length - 1][0]) { top.push([v, dx, dy]); top.sort((a, b) => a[0] - b[0]); top = top.slice(0, 8); } }
+      let best = [Infinity]; for (const [v, X, Y] of top) if (v < Infinity) for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const s = cost(X + i, Y + j, Infinity); if (s < best[0]) best = [s, X + i, Y + j]; }
+      if (best[0] === Infinity) return null; const [, dx, dy] = best, F = E.filter(([x, y]) => { const a = x + dx, b = y + dy; return a >= 0 && b >= 0 && a < w && b < h && !m[b * w + a]; }).map(([x, y]) => [x, y, ...[0, 1, 2].map(q => Math.max(-50, Math.min(50, D[(y * w + x) * 4 + q] - S[((y + dy) * w + x + dx) * 4 + q])))]);
+      for (const [x, y] of P) { let n = 1e-9; const r = [0, 0, 0]; for (const e of F) { const g = 1 / ((x - e[0]) ** 2 + ((y - e[1]) * 2) ** 2 + 4); n += g; for (let q = 0; q < 3; q++) r[q] += g * e[q + 2]; } const i = (y * w + x) * 4, j = ((y + dy) * w + x + dx) * 4; for (let q = 0; q < 3; q++) D[i + q] = S[j + q] + r[q] / n; }
+      for (const [x, y] of P) wait[y * w + x] = 0;
+    }
+    c.putImageData(I, 0, 0); return out;
+  }
   // unit = พื้นที่ต่อหนึ่งชิ้นที่จำไว้ (ใช้ได้แม้ซ้อนหลายชั้น) ถ้ายังไม่มีเดาจากความกว้าง
   function estimate(fill, cap, area, unit, blob) { let n = unit > .003 && area != null ? Math.round(area / unit) : Math.min(cap, Math.round(fill * cap)); if (!n && (fill > .08 || blob > .006)) n = 1; return [n, !n ? 'empty' : fill < .45 && n < cap ? 'low' : 'has']; }
   /* วางจุดนับ n จุดให้กระจายตามก้อนของที่เห็นในช่อง (ค่าประมาณ ใช้ช่วยดู) คืน [x,y,...] เป็นสัดส่วนของภาพชั้น */
@@ -157,5 +179,5 @@ const Vision = (() => {
     for (const [, x, y] of C.slice(0, 6)) for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const v = at(x + i, y + j, 1); if (v > best[0]) best = [v, x + i, y + j]; }
     return { s: best[0], x: best[1] / w, y: best[2] / h };
   }
-  return { VW, mk, convex, aspect, rectify, slot, align, locate, analyse, estimate, spots, moved, offset, corners, frame, into, wide, within, size };
+  return { VW, mk, convex, aspect, rectify, slot, align, locate, analyse, estimate, spots, moved, offset, corners, frame, into, wide, within, size, heal };
 })();
