@@ -104,6 +104,7 @@ const baht = n => n.toLocaleString('th-TH', { maximumFractionDigits: 2 });
 const hist = { per: 'month', from: '', to: '', k: '', bad: false }, ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const span = () => { const n = new Date(), y = n.getFullYear(), m = n.getMonth(); return hist.per === 'month' ? [ymd(new Date(y, m, 1)), ymd(n)] : hist.per === 'last' ? [ymd(new Date(y, m - 1, 1)), ymd(new Date(y, m, 0))] : hist.per === 'year' ? [`${y}-01-01`, ymd(n)] : hist.per === 'pick' ? [hist.from, hist.to] : ['', '']; };
 const saveFile = async (filename, data) => { try { await (await claude.use('downloads')).save({ filename, data }); } catch (e) { if (e.code !== 'declined') throw E('ดาวน์โหลดไม่สำเร็จ ลองใหม่อีกครั้ง'); } };
+async function savePics() { say('กำลังรวมรูป'); let r; try { r = await fetch('/api/check-export'); } catch { throw E('ติดต่อโปรแกรมบนคอมไม่ได้'); } if (!r.ok) throw await r.json(); const n = r.headers.get('x-count'); await saveFile(`shelf-pictures_${ymd(new Date())}.zip`, await r.blob()); say(`รวมรูปแล้ว ${n} รูป อยู่ในโฟลเดอร์ดาวน์โหลด`); }
 async function savePdf(q, name) { say('กำลังสร้าง PDF'); let r; try { r = await fetch('/api/report.pdf?' + new URLSearchParams(q)); } catch { throw E('ติดต่อโปรแกรมบนคอมไม่ได้'); } if (!r.ok) throw await r.json(); await saveFile(name, await r.blob()); say('สร้าง PDF แล้ว เปิดดูได้ทั้งบนคอมและมือถือ'); }
 /* กรอบช่อง ชื่อรุ่น และจุดนับ วาดทับรูปชั้น */
 const dot = (x, y, k, big, tag = 'i') => el(tag, { className: 'dot' + (big ? ' num' : ''), style: `left:${x * 100}%;top:${y * 100}%` }, big ? String(k) : '');
@@ -144,7 +145,7 @@ V.history = () => {
     checks.replaceChildren(el('h2', { id: 'checks' }, 'ประวัติการตรวจของกล้อง'), el('p', { className: chkErr ? 'bad' : 'sub' }, chkErr || (!chk ? 'กำลังโหลด' : A.length ? `ในช่วงนี้ตรวจ ${A.length} ครั้ง ตรงกับยอดในระบบ ${A.length - bad} ครั้ง ไม่ตรง ${bad} ครั้ง` + (admin() ? ' รูปเก็บไว้ 30 วัน' : '') : 'ยังไม่มีการตรวจในช่วงนี้ กดตรวจแบบเร็วหรือเริ่มเฝ้าชั้นที่หน้ากล้อง แล้วผลทุกครั้งจะมาอยู่ที่นี่')), ...(!A.length ? [] : [
       el('div', { className: 'btns' }, btn('ไฟล์ Excel (CSV)', () => { per(); return csv(`camera-checks_${ymd(new Date())}.csv`, [['เวลา', 'ชั้น', 'เริ่มโดย', 'รหัส', 'รายการ', 'กล้องนับได้', 'ยอดในระบบ', 'ผล', 'กล้องนับครั้งแรก (ถ้าคนแก้)', 'ที่มาของจำนวน'], ...[...A].reverse().flatMap(r => r.L.map(x => [ts(r.at), r.name, r.auto ? 'เฝ้าชั้น' : 'กดตรวจ', x.c, nameOf(x.c), x.n, x.q, verdict(x), x.o, x.n === null ? '' : SRC[x.by] || '']))]); }, 'alt'), el('label', { className: 'ck', htmlFor: 'cbad' }, only, ' เฉพาะครั้งที่ไม่ตรง')),
       R.length ? el('table', { className: 'dep chk' }, el('thead', {}, el('tr', {}, ...['วันที่และเวลา', 'ชั้น', 'กล้องนับได้ / ยอดในระบบ'].map(t => el('th', {}, t)))), el('tbody', {}, ...R.slice(0, more).map(r => el('tr', {}, el('td', {}, new Date(r.at).toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }), el('small', {}, r.auto ? 'เฝ้าชั้น' : 'กดตรวจ'), r.pic && admin() ? (b => { b.onclick = () => viewChk(r); return b; })(el('button', { type: 'button', className: 'lk', textContent: 'ดูรูป' })) : null), el('td', {}, r.name), el('td', {}, ...r.L.map(cell)))))) : el('p', { className: 'none' }, 'ทุกครั้งในช่วงนี้ตรงกับยอดในระบบ'),
-      R.length > more ? btn(`ดูเพิ่ม (เหลืออีก ${R.length - more})`, () => { more += 60; drawChk(); }, 'alt') : ''])); 
+      R.length > more ? btn(`ดูเพิ่ม (เหลืออีก ${R.length - more})`, () => { more += 60; drawChk(); }, 'alt') : '']), !admin() ? '' : el('details', {}, el('summary', {}, 'ส่งออกรูปสำหรับสอน AI'), el('p', {}, 'รวมรูปชั้นวางใน 30 วันที่ผ่านมา เลือกรูปที่ต่างกันให้ไม่เกิน 200 รูป พร้อมกรอบช่องและจุดนับ เป็นไฟล์ ZIP ไฟล์เดียว'), el('p', { className: 'sub' }, 'ก่อนส่งให้ใคร เปิดดูรูปก่อน ถ้ามีคนติดในรูปให้ลบรูปนั้นออก'), btn('ส่งออกรูป', savePics))); 
   };
   // ภาพที่เวลาใกล้รายการที่สุด ถ้ากล้องระบุรุ่นได้ต้องเป็นรุ่นเดียวกัน
   const picOf = m => m.k === 'count' ? null : vis.filter(v => Math.abs(v.at - m.at) <= GRACE && (!v.ch.length || v.ch.some(c => c.code === m.code))).sort((a, b) => Math.abs(a.at - m.at) - Math.abs(b.at - m.at))[0];
@@ -222,11 +223,13 @@ function sim(n) {
 }
 
 /* ---------- กล้อง ---------- */
-const cam = { bases: {}, get base() { return this.bases[vw] || null; }, set base(v) { this.bases[vw] = v; }, stream: null, video: null, src: null, live: false, timer: 0, tick: 0, auto: false, quad: null, counts: null };
+const cam = { hdAt: {}, bases: {}, get base() { return this.bases[vw] || null; }, set base(v) { this.bases[vw] = v; }, stream: null, video: null, src: null, live: false, timer: 0, tick: 0, auto: false, quad: null, counts: null };
 function stopCam() { clearTimeout(cam.timer); clearInterval(cam.tick); clearInterval(cam.look); if (cam.stream) cam.stream.getTracks().forEach(t => t.stop()); cam.gone = true; Object.assign(cam, { bases: {}, at: null, hold: false, stream: null, live: false, kind: '', auto: false, base: null, pend: null, best: null, still: null, prev: null, move: null, wake: false }); if (cam.lock) { cam.lock.release().catch(() => { }); cam.lock = null; } }
 const loadImg = u => new Promise((r, j) => { const i = new Image; i.onload = () => r(i); i.onerror = () => j(E('เปิดรูปนี้ไม่ได้ ใช้ไฟล์ JPG หรือ PNG')); i.src = u; });
 const copy = s => { const c = Vision.mk(s.width, s.height); c.getContext('2d').drawImage(s, 0, 0); return c; };
 let checking = false;
+// รูปทั้งชั้นแบบคมชัด เก็บในประวัติไว้ดูและสอน AI ตอนเฝ้าชั้นเก็บเมื่อของเปลี่ยนหรือทุกชั่วโมง ไม่ให้กินที่
+function sharp(shot, L) { if (conf.sim || !L.q) return {}; try { const pic = Vision.slot(shot, L.q, L.H, [0, 0, 1, 1], conf.h / Vision.VW, Math.max(Vision.VW, Math.min(1280, shot.width)), true).toDataURL('image/jpeg', .85); cam.hdAt[vw] = Date.now(); return { pic }; } catch { return {}; } }
 async function check(manual, ai, strict) { // คืน true เมื่อควรตรวจซ้ำเร็ว
   if (checking) return; checking = true;
   try {
@@ -240,7 +243,7 @@ async function check(manual, ai, strict) { // คืน true เมื่อค�
     const now = L.img, r = Vision.analyse(now, ref, use.map(i => i.rect)); if (!ai && !conf.full && !r.ok) return again('ภาพต่างจากรูปตั้งต้นมากเกินไป อาจมีคนบังหรือแสงไม่พอ');
     const seen = {}, miss = {}, vis = use.filter((_, k) => r.seen[k] >= .9), hid = use.filter(i => !vis.includes(i)).map(i => i.name); let bad = 0, wait = 0;
     if (!vis.length) return again('ช่องที่ตีกรอบไว้ไม่อยู่ในภาพครบ ถอยกล้องให้เห็นทั้งชั้น');
-    if (cam.auto && !manual) return await watch(now, r, use, vis, hid, again);
+    if (cam.auto && !manual) return await watch(now, r, use, vis, hid, again, () => sharp(shot, L));
     const C = ai ? await aiCount(shot, L, vis, conf.h / Vision.VW) : null;
     for (const [j, u] of vis.entries()) {
       const i = items[u.code]; if (!i) continue; const k = use.indexOf(u), f = +r.fill[k].toFixed(3), a = +r.area[k].toFixed(4); let o;
@@ -252,12 +255,12 @@ async function check(manual, ai, strict) { // คืน true เมื่อค�
       seen[i.code] = o; if (differs(o.n, i.qty, o.by)) { const p = last && last.miss && last.miss[i.code], streak = cam.auto ? (p && !(i.counted > last.at) ? p.streak : 0) + 1 : 2; miss[i.code] = { qty: i.qty, n: o.n, streak }; streak >= 2 ? bad++ : wait++; }
     }
     const msg = (bad ? `พบยอดไม่ตรง ${bad} รุ่น` : wait ? `สงสัยว่ายอดไม่ตรง ${wait} รุ่น กำลังตรวจซ้ำ` : 'ภาพตรงกับยอดในระบบ') + (hid.length ? ` (ไม่ได้ตรวจ ${hid.join(', ')} เพราะอยู่นอกภาพ)` : '');
-    if (!C) cam.crops = null; const now_ = cam.shotAt = Date.now(); await db.doc(P('last')).set({ at: now_, ok: Rules.autoAt(last), msg, seen, miss, v: 3, m: 2, rects: Object.fromEntries(use.map(i => [i.code, i.rect])), img: now.toDataURL('image/jpeg', .8) }); if (manual) say(msg); return wait > 0;
+    if (!C) cam.crops = null; const now_ = cam.shotAt = Date.now(); await db.doc(P('last')).set({ at: now_, ok: Rules.autoAt(last), msg, seen, miss, v: 3, m: 2, rects: Object.fromEntries(use.map(i => [i.code, i.rect])), img: now.toDataURL('image/jpeg', .8), ...sharp(shot, L) }); if (manual) say(msg); return wait > 0;
   } finally { checking = false; }
 }
 const baseSig = () => conf.h + ':' + conf.ref.length + ':' + conf.ref.slice(-48), jpg = (c, q = .7) => c.toDataURL('image/jpeg', q);
 /* เฝ้าดู: เทียบแต่ละช่องกับภาพนิ่งครั้งก่อน ต้องเห็นการเปลี่ยนแปลง 2 รอบติดกันจึงบันทึกเป็นเหตุการณ์ */
-async function watch(now, r, use, vis, hid, again) {
+async function watch(now, r, use, vis, hid, again, hd) {
   const t = Date.now(), sig = baseSig(); let B = cam.base;
   if (!B || B.sig !== sig) { B = null; if (base0 && base0.sig === sig) try { const i = await loadImg(base0.img), c = Vision.mk(now.width, now.height); c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); B = { sig, at: base0.at, img: c }; } catch { } }
   const settle = async save => { cam.base = { sig, at: t, img: now }; cam.pend = null; if (save || !cam.best || t - cam.best.t > 12e4) cam.best = null; cam.still = null; if (save) await db.doc(P('base')).set({ sig, at: t, img: jpg(now, .85) }); };
@@ -277,7 +280,7 @@ async function watch(now, r, use, vis, hid, again) {
   const old = last && last.v === 3 ? Object.fromEntries(Object.entries(last.seen).filter(([c, o]) => (last.m === 2 || o.by === 'user' || o.by === 'ai') && items[c] && JSON.stringify((last.rects || {})[c]) === JSON.stringify(items[c].rect))) : {}, /* เลขจากวิธีนับแบบเก่าไม่ใช้ต่อ */ seen = {}, miss = {};
   for (const u of use) { const i = items[u.code], k = use.indexOf(u); if (!i) continue; const h = vis.includes(u) ? Rules.counted(i, last, ch.includes(u)) : null; let o = h != null ? { n: h, s: h ? 'has' : 'empty', f: +r.fill[k].toFixed(3), a: +r.area[k].toFixed(4), by: 'user' } : (B || last && t - last.at < 6e5) && !ch.includes(u) ? old[i.code] : null; if (o && o.by === 'rough' && i.area) o = null; /* สอนขนาดแล้ว วัดใหม่ */ if (!o && vis.includes(u) && !conf.full && (i.area || r.ok)) { const f = +r.fill[k].toFixed(3), a = +r.area[k].toFixed(4), [n, s] = Vision.estimate(f, i.cap, a, i.area, r.blob[k]); o = { n, s, f, a, by: i.area ? 'area' : 'rough' }; } if (!o) continue; if (!o.pts && !conf.full) o = { ...o, pts: Vision.spots(r.ch, Vision.VW, conf.h, u.rect, o.n) }; seen[i.code] = o; if (o.by !== 'rough' && differs(o.n, i.qty, o.by)) miss[i.code] = { qty: i.qty, n: o.n, streak: 2 }; }
   const bad = Object.keys(miss).length, msg = (ch.length ? `ของเปลี่ยนที่ ${ch.map(i => i.name).join(', ')}` : bad ? `พบยอดไม่ตรง ${bad} รุ่น` : 'กล้องเฝ้าอยู่ ไม่มีการเปลี่ยนแปลง') + (hid.length ? ` (ไม่เห็นช่อง ${hid.join(', ')})` : '');
-  cam.crops = null; await db.doc(P('last')).set({ at: t, ok: t, msg, seen, miss, v: 3, m: 2, auto: cam.every, rects: Object.fromEntries(use.map(i => [i.code, i.rect])), img: jpg(now, .8) }); if (cam.note) cam.note.textContent = `กล้องเฝ้าอยู่ ตรวจล่าสุด ${when(t)} `; return false;
+  cam.crops = null; await db.doc(P('last')).set({ at: t, ok: t, msg, seen, miss, v: 3, m: 2, auto: cam.every, rects: Object.fromEntries(use.map(i => [i.code, i.rect])), img: jpg(now, .8), ...(ch.length || !(t - cam.hdAt[vw] < 36e5) ? hd() : {}) }); if (cam.note) cam.note.textContent = `กล้องเฝ้าอยู่ ตรวจล่าสุด ${when(t)} `; return false;
 }
 const full = t => new Date(t).toLocaleString('th-TH', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 // พิมพ์วันเวลาลงบนภาพ

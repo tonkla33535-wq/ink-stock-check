@@ -43,8 +43,8 @@ const Vision = (() => {
     oc.putImageData(O, 0, 0); return out;
   }
   // ภาพช่องเดียวความละเอียดสูงจากรูปต้นฉบับ ดัดให้ตรงถ้าช่องเอียง (r = กรอบบนภาพชั้น)
-  function slot(cv, quad, H, r, ar, W) {
-    const h = Math.max(60, Math.min(1400, Math.round(W * r[3] * ar / r[2]))), S = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data, w = cv.width, q = cv.height, m = solve(quad.map(p => [p[0] * (w - 1), p[1] * (q - 1)])), out = mk(W, h), c = out.getContext('2d'), O = c.createImageData(W, h), at = wide(r);
+  function slot(cv, quad, H, r, ar, W, tight) { // tight = ไม่เผื่อขอบ
+    const h = Math.max(60, Math.min(1400, Math.round(W * r[3] * ar / r[2]))), S = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data, w = cv.width, q = cv.height, m = solve(quad.map(p => [p[0] * (w - 1), p[1] * (q - 1)])), out = mk(W, h), c = out.getContext('2d'), O = c.createImageData(W, h), at = (tight ? into : wide)(r);
     for (let y = 0; y < h; y++) for (let x = 0; x < W; x++) { let [u, v] = at(x / (W - 1), y / (h - 1)); if (H) [u, v] = mul(H, u, v); const [a, b] = mul(m, u, v), j = (y * W + x) * 4; O.data[j + 3] = 255; if (!(a >= 0 && b >= 0 && a < w - 1 && b < q - 1)) { O.data[j] = O.data[j + 1] = O.data[j + 2] = 128; continue; } const X = a | 0, Y = b | 0, f = a - X, g = b - Y, i = (Y * w + X) * 4; for (let k = 0; k < 3; k++) O.data[j + k] = (S[i + k] * (1 - f) + S[i + 4 + k] * f) * (1 - g) + (S[i + w * 4 + k] * (1 - f) + S[i + w * 4 + 4 + k] * f) * g; }
     c.putImageData(O, 0, 0); return out;
   }
