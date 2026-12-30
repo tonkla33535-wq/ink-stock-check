@@ -24,6 +24,7 @@ const Vision = (() => {
   const corners = r => r.length === 12 ? [[r[4], r[5]], [r[6], r[7]], [r[8], r[9]], [r[10], r[11]]] : [[r[0], r[1]], [r[0] + r[2], r[1]], [r[0] + r[2], r[1] + r[3]], [r[0], r[1] + r[3]]];
   const frame = q => { const X = q.map(p => p[0]), Y = q.map(p => p[1]), x = Math.min(...X), y = Math.min(...Y); return [x, y, Math.max(...X) - x, Math.max(...Y) - y, ...q.flat()].map(v => +v.toFixed(4)); };
   const into = r => { const m = r.length === 12 && solve(corners(r)); return m ? (u, v) => mul(m, u, v) : (u, v) => [r[0] + r[2] * u, r[1] + r[3] * v]; }; // พิกัดในช่อง 0..1 -> พิกัดบนภาพชั้น
+  const carry = (r, H) => { const q = corners(r).map(p => mul(H, ...p)); if (!convex(q) || q.some(p => p[0] < -.02 || p[1] < -.02 || p[0] > 1.02 || p[1] > 1.02)) return null; const k = q.map(p => p.map(v => Math.max(0, Math.min(1, v)))); return r.length < 12 && Math.max(Math.abs(k[0][1] - k[1][1]), Math.abs(k[3][1] - k[2][1]), Math.abs(k[0][0] - k[3][0]), Math.abs(k[1][0] - k[2][0])) < .012 ? frame(k).slice(0, 4) : frame(k); }; // ย้ายกรอบไปอยู่ในอีกรูปหนึ่ง
   const wide = r => { const f = into(r); return (u, v) => f(u * 1.04 - .02, v * 1.06); }; // เผื่อขอบเล็กน้อยสำหรับภาพช่อง
   const within = (r, x, y) => { if (!(x >= r[0] && y >= r[1] && x <= r[0] + r[2] && y <= r[1] + r[3])) return false; const q = corners(r); return r.length < 12 || q.every((p, i) => { const n = q[(i + 1) % 4]; return (n[0] - p[0]) * (y - p[1]) - (n[1] - p[1]) * (x - p[0]) >= 0; }); };
   function rectify(cv, quad, h, H) {
@@ -95,11 +96,19 @@ const Vision = (() => {
     const [q, H] = refine(L[2][2], L[2][3], L[2][0], L[2][1], R[0][1], 8, 2, 8), P = [[0, 0], [1, 0], [1, 1], [0, 1]].map(p => mul(H, ...p)), t = Math.max(...P.map((p, i) => Math.hypot(p[0] - (i === 1 || i === 2), (p[1] - (i > 1)) * r)));
     return { H, score: q, shift: t, quad: P, sane: convex(P) };
   }
-  // ก้อนที่ต่างชัดและติดกันก้อนใหญ่สุดในช่อง (สัดส่วนของช่อง) ของสีเข้มในช่องมืดเห็นได้แค่บางส่วน แต่ยังเป็นก้อน ไม่ใช่เส้นบาง
-  function lump(ch, at, a, b, c, d) {
-    const W = c - a, H = d - b, G = new Uint8Array(W * H); let best = 0; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) G[y * W + x] = ch[at(x + a, y + b)];
-    for (let k = 0; k < G.length; k++) if (G[k]) { const Q = [k]; let n = 0, x0 = W, x1 = 0, y0 = H, y1 = 0; G[k] = 0; while (Q.length) { const i = Q.pop(), x = i % W, y = i / W | 0; n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); for (const j of [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < G.length && G[j]) { G[j] = 0; Q.push(j); } } if (Math.min(x1 - x0, y1 - y0) >= 3 && n >= 20 && n / (x1 - x0 + 1) / (y1 - y0 + 1) > .35) best = Math.max(best, n / G.length); }
-    return best;
+  /* แยกหมึกออกจากสิ่งอื่นที่ต่างจากชั้นว่าง: หมึกเป็นก้อนและวางอยู่บนพื้นช่อง ส่วนแสงบนพื้นห้อง ของด้านหลังชั้นโปร่ง และขอบเสาจะลอยอยู่หรือเป็นเส้น
+     คืน [พื้นที่รวมของก้อน ก้อนใหญ่สุด] เป็นสัดส่วนของช่อง และล้างจุดที่ไม่ใช่ของออกจาก ch */
+  function items(ch, at, a, b, c, d) {
+    const W = c - a, H = d - b, slim = Math.max(5, Math.ceil(W * .045)); let [sum, best, drop] = clumps((x, y) => ch[at(x + a, y + b)], W, H); // ของที่ติดกับขอบเสา ตัดเส้นตั้งออกแล้วดูใหม่
+    if (drop.length) { const D = new Uint8Array(W * H); for (const i of drop) D[i] = 1; for (let y = 0; y < H; y++) for (let x = 0, k; x < W; x = k + 1) { k = x; while (k < W && D[y * W + k]) k++; if (k - x < slim) D.fill(0, y * W + x, y * W + k); } const [s2, b2, d2] = clumps((x, y) => D[y * W + x], W, H), no = new Set(d2); sum += s2; best = Math.max(best, b2); drop = drop.filter(i => !D[i] || no.has(i)); }
+    return [sum / W / H, best / W / H, drop.map(i => at(i % W + a, (i / W | 0) + b))];
+  }
+  function clumps(on, W, H) {
+    const G = new Uint8Array(W * H), N = new Uint8Array(W * H), gap = Math.max(1, Math.round(H * .05)); let sum = 0, best = 0; const drop = [];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (on(x, y)) { G[y * W + x] = 1; for (let k = 0; k <= gap && y + k < H; k++) N[(y + k) * W + x] = 1; } // ชิ้นเดียวที่ขาดเป็นท่อนบนล่างนับรวมกัน
+    for (let k = 0; k < N.length; k++) if (N[k]) { const Q = [k], P = []; let x0 = W, x1 = 0, y0 = H, y1 = 0; N[k] = 0; while (Q.length) { const i = Q.pop(), x = i % W, y = i / W | 0; if (G[i]) { P.push(i); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } for (const j of [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < N.length && N[j]) { N[j] = 0; Q.push(j); } }
+      const n = P.length, w = x1 - x0 + 1, h = y1 - y0 + 1; if (n >= 20 && w >= Math.max(4, W * .045) && h >= Math.max(4, H * .13) && n / w / h > .25 && y1 >= H * .68) { sum += n; best = Math.max(best, n); } else drop.push(...P); }
+    return [sum, best, drop];
   }
   const size = r => { const q = corners(r); return Math.abs(q.reduce((s, p, i) => { const n = q[(i + 1) % 4]; return s + p[0] * n[1] - n[0] * p[1]; }, 0)) / 2; }; // พื้นที่ของกรอบ
   function analyse(cur, ref, rects) { // cur ต้องจัดตำแหน่งมาแล้ว
@@ -118,15 +127,16 @@ const Vision = (() => {
       const val = f => near(P, f) + (O.length > 300 ? 2 * near(O, f) : 0); return C.sort((x, y) => val(y) - val(x))[0];
     });
     const lp = new Float32Array(w * h * 3); let o = 0, on = 0;
-    for (let i = 0; i < w * h; i++) { const j = i * 3, p = lab(A[j], A[j + 1], A[j + 2]), q = lab(B[j] * fit[0][0] + fit[0][1], B[j + 1] * fit[1][0] + fit[1][1], B[j + 2] * fit[2][0] + fit[2][1]); for (let c = 0; c < 3; c++) lp[j + c] = q[c] - p[c]; }
+    for (let i = 0; i < w * h; i++) { const j = i * 3, p = lab(A[j], A[j + 1], A[j + 2]), q = lab(...[0, 1, 2].map(c => { const v = B[j + c] * fit[c][0] + fit[c][1]; return B[j + c] > 247 && A[j + c] > v ? A[j + c] : v; })); /* แสงจ้าจนขาวล้น ค่าจริงสว่างกว่าที่เห็น */ for (let c = 0; c < 3; c++) lp[j + c] = q[c] - p[c]; }
     // แสงไม่เท่ากันทั้งชั้น: หักค่ากลางของความต่างในแต่ละช่องตาราง (จำกัดไว้ไม่ให้กลบของจริง)
     const gw = 12, gh = 8, G = [0, 1, 2].map(c => { const t = new Float32Array(gw * gh); for (let a = 0; a < gh; a++) for (let b = 0; b < gw; b++) { const v = []; for (let y = Math.floor(a * h / gh); y < (a + 1) * h / gh; y += 2) for (let x = Math.floor(b * w / gw); x < (b + 1) * w / gw; x += 2) if (inn[y * w + x]) v.push(lp[(y * w + x) * 3 + c]); v.sort((p, q) => p - q); const m = v.length ? v[v.length >> 1] : 0; t[a * gw + b] = Math.max(-9, Math.min(9, m)); } return t; });
     const ch = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x, X = Math.max(0, Math.min(gw - 1.001, (x + .5) * gw / w - .5)), Y = Math.max(0, Math.min(gh - 1.001, (y + .5) * gh / h - .5)); let s = 0; for (let c = 0; c < 3; c++) s += (lp[i * 3 + c] - at(G[c], gw, gh, X, Y)) ** 2; ch[i] = inn[i] && Math.sqrt(s) > 15 ? 1 : 0; if (!mask[i] && inn[i]) { on++; o += ch[i]; } }
     // ตัดจุดเล็กและขอบบาง ๆ ที่เหลือจากการวางภาพทับ
     const den = box(Float32Array.from(ch), w, h, 2); for (let i = 0; i < ch.length; i++) ch[i] = den[i] > .6 ? 1 : 0;
+    const keep = R.map(([a, b, c, d], j) => items(ch, spot[j], a, b, c, d)); for (const k of keep) for (const i of k[2]) ch[i] = 0;
     const fill = [], seen = [], area = [], blob = []; for (const [j, [a, b, c, d]] of R.entries()) {
       const at = spot[j], H = d - b, t = b + Math.round(H * .2), need = Math.max(5, H * .1); let n = 0, s = 0; for (let y = b; y < d; y++) for (let x = a; x < c; x++) s += inn[at(x, y)]; seen.push(s / H / (c - a));
-      for (let x = a; x < c; x++) { let run = 0, best = 0; for (let y = t; y < d; y++) { run = ch[at(x, y)] ? run + 1 : 0; if (run > best) best = run; } if (best >= need) n++; } fill.push(n / (c - a)); let k = 0; for (let y = b; y < d; y++) for (let x = a; x < c; x++) k += ch[at(x, y)]; area.push(k / H / (c - a)); blob.push(lump(ch, at, a, b, c, d));
+      for (let x = a; x < c; x++) { let run = 0, best = 0; for (let y = t; y < d; y++) { run = ch[at(x, y)] ? run + 1 : 0; if (run > best) best = run; } if (best >= need) n++; } fill.push(n / (c - a)); area.push(keep[j][0]); blob.push(keep[j][1]);
     }
     const k = (fit[0][0] + fit[1][0] + fit[2][0]) / 3; return { ok: k > .33 && k < 3 && (on < w * h * .04 || o / on < .35), outside: on ? o / on : 0, fill, seen, area, blob, ch };
   }
@@ -179,5 +189,5 @@ const Vision = (() => {
     for (const [, x, y] of C.slice(0, 6)) for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const v = at(x + i, y + j, 1); if (v > best[0]) best = [v, x + i, y + j]; }
     return { s: best[0], x: best[1] / w, y: best[2] / h };
   }
-  return { VW, mk, convex, aspect, rectify, slot, align, locate, analyse, estimate, spots, moved, offset, corners, frame, into, wide, within, size, heal };
+  return { VW, mk, convex, aspect, rectify, slot, align, locate, analyse, estimate, spots, moved, offset, corners, frame, into, wide, within, size, heal, carry };
 })();
