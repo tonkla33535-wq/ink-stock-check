@@ -114,7 +114,7 @@ test('อัปเดตทันที: ติดตั้งเมื่อโ
   r = make(['later']); r.m.now(); await until(() => !r.m.state().busy); assert.deepEqual([r.n, r.inst, r.m.state().busy], [4, 0, false]);
   r = make(['none']); r.m.now(); await until(() => !r.m.state().busy); assert.deepEqual([r.inst, r.m.state()], [0, { msg: 'เป็นเวอร์ชันล่าสุดแล้ว', busy: false }]);
   r = make(['ok']); await r.m.auto(); r.m.tick(); await wait(20); assert.equal(r.inst, 0); r.m.now(); await until(() => r.inst); assert.equal(r.inst, 1); // มีคนใช้อยู่จึงรอ จนกว่าจะกด
-  r = make(['ok'], { idle: 0 }); await r.m.auto(); r.m.tick(); await until(() => r.inst); assert.equal(r.inst, 1);
+  r = make(['ok'], { idle: 0, lastUse: () => 0 }); await r.m.auto(); r.m.tick(); await until(() => r.inst); assert.equal(r.inst, 1);
   r = make(['ok'], { bad: true }); r.m.now(); await until(() => !r.m.state().busy); assert.match(r.m.state().msg, /สำรองข้อมูลก่อนอัปเดตไม่สำเร็จ/); assert(!r.m.state().busy);
 });
 
