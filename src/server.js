@@ -30,6 +30,7 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
       const docs = store.col(c); if (c === 'items') { const n = Date.now(), p = plan(); for (const k in docs) docs[k].fc = Rules.forecast(docs[k], n, p); } if (c === 'items' && !w.lv) for (const k in docs) { const { code, name, color, qty, min, cap, fc } = docs[k]; docs[k] = { code, name, color, qty, min, cap, fc }; } return { docs }; // ไม่ส่งชื่อผู้เบิกให้คนที่ไม่ได้ล็อกอิน
     },
     'GET /api/checks': (u, w) => { if (!w.lv) throw need(w); const n = k => { const v = u.searchParams.get(k); return v ? +v : NaN; }; return { rows: checks.list(n('from'), n('to')) }; },
+    'ADMIN GET /api/check': u => { const r = checks.pic(+u.searchParams.get('at'), u.searchParams.get('view') || ''); if (!r) throw fail('not_found', 'รูปนี้ถูกลบไปแล้ว', 404); return r; },
     'ADMIN POST /api/checks-clear': () => { checks.purge(Infinity); return {}; },
     'POST /api/move': (_, __, b) => ({ b: store.move(b) }),
     'ADMIN POST /api/db': (_, __, b) => {

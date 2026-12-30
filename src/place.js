@@ -1,7 +1,7 @@
 // ที่เก็บข้อมูล: จำว่าอยู่โฟลเดอร์ไหน ย้ายไปไดรฟ์อื่น และกู้คืนเมื่อไดรฟ์หาย
 // หลักการ: คัดลอกและตรวจให้ครบก่อนจึงเปลี่ยนที่ ข้อมูลชุดเดิมลบเมื่อผู้ใช้สั่งเท่านั้น
 const fs = require('fs'), path = require('path'), { execFile } = require('child_process'), { DatabaseSync } = require('node:sqlite'), { fail } = require('./store.js');
-const NAME = 'Stock Check Data', DB = 'stock.db', DIRS = ['photos', 'backups'], OWN = [DB, DB + '-wal', DB + '-shm', DB + '.part', ...DIRS], MB = 1048576;
+const NAME = 'Stock Check Data', DB = 'stock.db', DIRS = ['photos', 'checkpics', 'backups'], OWN = [DB, DB + '-wal', DB + '-shm', DB + '.part', ...DIRS], MB = 1048576;
 const norm = p => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; }, same = (a, b) => norm(a) === norm(b), inside = (p, d) => same(p, d) || norm(p).startsWith(norm(d).replace(/[\\/]+$/, '') + path.sep);
 const has = d => fs.existsSync(path.join(d, DB)), ls = d => { try { return fs.readdirSync(d); } catch { return []; } };
 const size = d => ls(d).reduce((n, f) => { const p = path.join(d, f); try { const s = fs.lstatSync(p); return n + (s.isDirectory() ? size(p) : s.size); } catch { return n; } }, 0);
