@@ -7,7 +7,7 @@ const SECRETS = ['rtsp', 'line', 'claude', 'onvif'];
 function lanIp() {
   const L = Object.entries(os.networkInterfaces()).flatMap(([n, a]) => a.filter(x => x.family === 'IPv4' && !x.internal && !x.address.startsWith('169.254.')).map(x => ({ ip: x.address, s: (/vethernet|virtual|vmware|wsl|docker|hyper-v|vpn|tun|tap/i.test(n) ? 10 : 0) + (/^192\.168\./.test(x.address) ? 0 : 1) }))); L.sort((a, b) => a.s - b.s); return L.length ? L[0].ip : '127.0.0.1';
 }
-function createServer({ store, camera, port, version = 'dev', seal = x => x, unseal = x => x, updater = null, license = '', pdf = null, place = null, ptz = new Ptz() }) {
+function createServer({ store, camera, port, version = 'dev', seal = x => x, unseal = x => x, updater = null, license = '', pdf = null, place = null, drive = null, ptz = new Ptz() }) {
   const cfg = () => { const c = store.kv('cfg') || {}, o = { ...c }; for (const k of SECRETS) if (c[k]) try { o[k] = unseal(c[k]); } catch { o[k] = ''; } return o; };
   const base = () => cfg().base || `http://${lanIp()}:${srv.address() ? srv.address().port : port}`;
   const loop = a => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
@@ -16,7 +16,7 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
   const state = { lastUse: 0 }, plan = () => { const { lead, cover } = { ...Rules.PLAN, ...cfg().plan }; return { lead, cover }; };
   const hostOk = h => { let n; try { n = new URL('http://' + h).hostname.toLowerCase(); } catch { return false; } return n === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(n) || n === '[::1]' || n === os.hostname().toLowerCase() || (cfg().base && n === new URL(cfg().base).hostname.toLowerCase()); };
   const auth = new Auth(store), body = (req, max = 60e6) => new Promise((ok, no) => { const p = []; let n = 0; req.on('data', d => { n += d.length; if (n > max) { no(fail('too_big', 'ไฟล์ใหญ่เกินไป', 413)); req.destroy(); } else p.push(d); }); req.on('end', () => { try { ok(JSON.parse(Buffer.concat(p).toString())); } catch { no(fail('invalid_argument', 'ข้อมูลไม่ถูกต้อง')); } }); req.on('error', no); });
-  const settings = () => { const c = cfg(); return { has: Object.fromEntries(SECRETS.map(k => [k, !!c[k]])), lineTo: c.lineTo || '', notify: { ...line.ON, ...c.notify }, base: c.base || '', org: c.org || '', lineBot: c.line ? store.kv('lineBot') : null, autoBase: `http://${lanIp()}:${port}`, plan: plan(), autoUpdate: c.autoUpdate !== false, lineLast: store.kv('lineLast'), update: updater ? updater.state() : null, version, dir: store.dir, place: place ? place.info() : null, users: auth.list() }; };
+  const settings = () => { const c = cfg(); return { has: Object.fromEntries(SECRETS.map(k => [k, !!c[k]])), lineTo: c.lineTo || '', notify: { ...line.ON, ...c.notify }, base: c.base || '', org: c.org || '', lineBot: c.line ? store.kv('lineBot') : null, autoBase: `http://${lanIp()}:${port}`, plan: plan(), autoUpdate: c.autoUpdate !== false, lineLast: store.kv('lineLast'), update: updater ? updater.state() : null, version, dir: store.dir, place: place ? place.info() : null, drive: drive ? drive.state() : null, users: auth.list() }; };
   const turner = { id: '', until: 0, dead: '' }; let finding = false; const doc = u => { const q = k => u.searchParams.get(k) || '', kind = ['stock', 'dept'].includes(q('kind')) ? q('kind') : 'history'; return report.html({ kind, items: store.col('items'), archive: store.col('archive'), from: q('from'), to: q('to'), org: cfg().org, plan: plan() }); };
   const turnUrl = o => { const c = cfg(); if (!c.rtsp) throw fail('camera', 'ต่อกล้องวงจรปิดก่อน'); const a = o || c.onvif; if (!a) return c.rtsp; return c.rtsp.replace(/^(rtsps?:\/\/)(?:[^/]*@)?/i, (_, p) => `${p}${a}@`); }; // รหัส ONVIF แยกจากรหัสดูภาพได้
   const need = w => w.u ? fail('forbidden', 'บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้', 403) : fail('login', 'เข้าสู่ระบบก่อน', 403);
@@ -31,7 +31,7 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
     },
     'GET /api/checks': (u, w) => { if (!w.lv) throw need(w); const n = k => { const v = u.searchParams.get(k); return v ? +v : NaN; }; return { rows: checks.list(n('from'), n('to')) }; },
     'ADMIN GET /api/check': u => { const r = checks.pic(+u.searchParams.get('at'), u.searchParams.get('view') || ''); if (!r) throw fail('not_found', 'รูปนี้ถูกลบไปแล้ว', 404); return r; },
-    'ADMIN POST /api/checks-clear': () => { checks.purge(Infinity); return {}; },
+    'ADMIN POST /api/checks-clear': async () => { checks.purge(Infinity); if (drive) await drive.cleared(); return {}; },
     'POST /api/move': (_, __, b) => ({ b: store.move(b) }),
     'ADMIN POST /api/db': (_, __, b) => {
       const { op, path: p, data } = b; if (op === 'get') return { data: store.get(p) }; if (op === 'set') { if (data && /^items\//.test(p)) store.item(data, true); let pic; if (data && /^shelf\/last/.test(p)) { pic = data.pic; delete data.pic; } /* รูปคมชัดเก็บเป็นไฟล์ในประวัติ ไม่ค้างในฐานข้อมูล */ store.set(p, data); note(p, op, pic); } else if (op === 'update') { store.update(p, data); note(p, op); } else if (op === 'delete') store.delete(p); else if (op === 'acquire') return { acquired: store.acquire(store.check(p), String(b.holder), b.ttlMs) }; else throw fail('invalid_argument'); return {};
@@ -39,6 +39,11 @@ function createServer({ store, camera, port, version = 'dev', seal = x => x, uns
     'LOCAL POST /api/place': async (_, __, b) => {
       if (!place) throw fail('place', 'เวอร์ชันนี้ย้ายที่เก็บข้อมูลไม่ได้'); if (b.drop) { place.drop(); return settings(); } if (b.go) return { to: await place.move(b.dir, { use: b.use === true }) };
       const d = b.pick ? await place.pick() : b.dir; return d ? place.check(d) : {};
+    },
+    'LOCAL GET /api/drive': () => drive ? drive.state() : {},
+    'LOCAL POST /api/drive': async (_, __, b) => {
+      if (!drive) throw fail('drive', 'เวอร์ชันนี้เชื่อม Google Drive ไม่ได้'); if (b.off) return drive.off(); if (b.sync) return drive.sync(); if (b.use) return drive.choose(b.use);
+      const d = b.pick ? await drive.pick() : b.dir; return d ? drive.connect(d) : drive.state();
     },
     'LOCAL POST /api/users': async (_, __, b) => { if (b.del) auth.remove(b.u); else await auth.save(b.u, b.pass, b.role); return settings(); },
     'ADMIN GET /api/settings': settings,

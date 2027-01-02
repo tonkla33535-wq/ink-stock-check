@@ -30,10 +30,11 @@ class Store extends EventEmitter {
   acquire(p, holder, ttl) { const n = Date.now(), l = this.leases.get(p); if (l && l.holder !== holder && l.until > n) return false; this.leases.set(p, { holder, until: n + Math.min(10000, Math.max(0, +ttl || 0)) }); return true; }
   kv(k, v) { if (v === undefined) { const r = this.q.kg.get(k); return r ? JSON.parse(r.v) : null; } this.q.kp.run(k, JSON.stringify(v)); }
   dump() { return { app: 'stock-check', v: 1, at: new Date().toISOString(), docs: Object.fromEntries(this.db.prepare("SELECT path,data FROM docs WHERE path NOT LIKE 'visits/%'").all().map(r => [r.path, JSON.parse(r.data)])) }; }
-  load(f) {
+  // keep(path) = ข้อมูลของเครื่องนี้ที่ไม่ถูกแทนที่
+  load(f, { tag = 'before-import', keep = p => p.startsWith('visits/') } = {}) {
     const D = f && f.app === 'stock-check' && f.docs; if (!D || typeof D !== 'object') throw fail('invalid_argument', 'ไฟล์นี้ไม่ใช่ไฟล์สำรองของโปรแกรม');
     for (const [p, d] of Object.entries(D)) { this.check(p); if (!d || typeof d !== 'object') throw fail('invalid_argument', 'ไฟล์สำรองเสียหาย'); if (p.startsWith('items/')) this.item(d, true); if (p.startsWith('archive/')) this.item({ name: '-', qty: 0, log: d.log }, true); }
-    this.backup('before-import'); this.db.exec('BEGIN IMMEDIATE'); try { this.db.exec("DELETE FROM docs WHERE path NOT LIKE 'visits/%'"); for (const [p, d] of Object.entries(D)) if (!p.startsWith('visits/')) this.q.put.run(p, JSON.stringify(d)); this.db.exec('COMMIT'); } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    this.backup(tag); this.db.exec('BEGIN IMMEDIATE'); try { for (const { path: p } of this.db.prepare('SELECT path FROM docs').all()) if (!keep(p)) this.q.del.run(p); for (const [p, d] of Object.entries(D)) if (!keep(p)) this.q.put.run(p, JSON.stringify(d)); this.db.exec('COMMIT'); } catch (e) { this.db.exec('ROLLBACK'); throw e; }
     for (const c of ['items', 'events', 'shelf']) this.emit('change', c, c); return Object.keys(D).filter(p => p.startsWith('items/')).length;
   }
   backup(tag) { // เก็บ 14 ไฟล์ล่าสุดของแต่ละแบบ

@@ -602,7 +602,18 @@ V.settings = () => {
     const del = D.old ? btn('ลบข้อมูลชุดเก่า', () => { del.hidden = true; const y = btn('ยืนยันลบชุดเก่า', async () => { S = await Local.call('/api/place', { drop: true }); paint(); say('ลบข้อมูลชุดเก่าแล้ว'); }); del.after(y); }, 'alt') : null;
     return sec('disk', 'ที่เก็บข้อมูล', low ? 'พื้นที่เหลือน้อย' : `ว่าง ${gb(D.free)}`, !low, 'เลือกไดรฟ์ที่ใช้เก็บยอด ประวัติ และภาพ', P(`ตอนนี้เก็บที่ ${D.dir} ใช้ไป ${gb(D.size)} ไดรฟ์นี้ว่าง ${gb(D.free)}`),
       D.old ? el('div', {}, P(`ข้อมูลชุดเก่ายังอยู่ที่ ${D.old.dir} (${gb(D.old.size)}) ตรวจว่ายอดและประวัติครบแล้วค่อยลบ เพื่อคืนพื้นที่`), here ? row(del) : '') : '',
-      here ? el('div', {}, D.old ? '' : P('เลือกได้เฉพาะไดรฟ์ในเครื่องนี้ ไม่รองรับแฟลชไดรฟ์ ไดรฟ์เครือข่าย และโฟลเดอร์คลาวด์ บัญชี Windows อื่นในเครื่องนี้อาจเปิดดูโฟลเดอร์นอกไดรฟ์ C ได้'), D.old ? '' : row(btn('เลือกที่เก็บใหม่', async () => { const r = await Local.call('/api/place', { pick: true }); if (r.dir) { go2(r); box.scrollIntoView({ block: 'nearest' }); } }, 'alt')), box) : P('ย้ายได้ที่คอมเครื่องที่ติดตั้งโปรแกรมเท่านั้น'));
+      here ? el('div', {}, D.old ? '' : P('เลือกได้เฉพาะไดรฟ์ในเครื่องนี้ ไม่รองรับแฟลชไดรฟ์ ไดรฟ์เครือข่าย และโฟลเดอร์คลาวด์ (ใช้หัวข้อ Google Drive แทน) บัญชี Windows อื่นในเครื่องนี้อาจเปิดดูโฟลเดอร์นอกไดรฟ์ C ได้'), D.old ? '' : row(btn('เลือกที่เก็บใหม่', async () => { const r = await Local.call('/api/place', { pick: true }); if (r.dir) { go2(r); box.scrollIntoView({ block: 'nearest' }); } }, 'alt')), box) : P('ย้ายได้ที่คอมเครื่องที่ติดตั้งโปรแกรมเท่านั้น'));
+  };
+  // ซิงก์ผ่านโฟลเดอร์ Google Drive ใช้ต่อที่เครื่องอื่นได้
+  const dm = el('p', { className: 'upmsg', ariaLive: 'polite' }), gdrive = () => {
+    const D = S.drive; if (!D) return ''; const here = Local.info.local, act = async (b, t) => { dm.textContent = 'กำลังทำ รอสักครู่'; try { S.drive = await Local.call('/api/drive', b); } catch (e) { dm.textContent = ''; throw e; } dm.textContent = ''; paint(); driveBar(S.drive); if (t) say(t); }, A = D.ask, one = (t, n, at) => `${t}: ${n} รุ่น ${at ? 'รายการล่าสุด ' + when(at) : 'ยังไม่มีรายการเบิกหรือรับเข้า'}`;
+    const pick = (t, c) => btn(t, async () => { await act({ pick: true }); const d = S.drive; if (d.odd) say('เชื่อมแล้ว แต่โฟลเดอร์นี้ดูไม่ใช่ Google Drive ถ้าเลือกผิดให้กดเปลี่ยน Drive', 1); else if (d.dir && !d.ask && !d.bad) say(d.msg || 'เชื่อม Google Drive แล้ว'); }, c);
+    return sec('drive', 'Google Drive', !D.dir ? 'ไม่ใช้' : A ? 'ต้องเลือกชุดข้อมูล' : D.bad ? 'มีปัญหา' : 'เชื่อมแล้ว', D.dir && !D.bad, 'เก็บสำเนาข้อมูลไว้ใน Drive และใช้ต่อที่เครื่องอื่นได้',
+      D.dir ? P(`โฟลเดอร์: ${D.dir}`) : '', D.at ? P(`ซิงก์ล่าสุด ${when(D.at)}`) : '', D.msg ? P(D.msg) : '',
+      A ? el('div', {}, P(one(`ใน Google Drive (จากเครื่อง ${A.drive.pc})`, A.drive.items, A.drive.last)), P(one('ในเครื่องนี้', A.mine.items, A.mine.last)), P('ชุดที่ไม่ได้เลือกจะถูกแทนที่ แต่ยังกู้คืนได้ เพราะเก็บไว้ในไฟล์สำรองของเครื่องนี้หรือในโฟลเดอร์ Drive'), here ? row(btn('ใช้ข้อมูลจาก Drive', () => act({ use: 'drive' }, 'ใช้ข้อมูลจาก Google Drive แล้ว')), btn('ใช้ข้อมูลในเครื่องนี้', () => act({ use: 'mine' }, 'ส่งข้อมูลในเครื่องนี้ขึ้น Google Drive แล้ว'), 'alt')) : '') : '',
+      !here ? P('ตั้งค่าได้ที่คอมเครื่องที่ติดตั้งโปรแกรมเท่านั้น') : D.dir ? row(A ? '' : btn('ซิงก์ตอนนี้', async () => { await act({ sync: true }); if (!S.drive.bad) say('ซิงก์แล้ว'); }), pick('เปลี่ยน Drive', 'alt'), btn('เลิกเชื่อม', () => act({ off: true }, 'เลิกเชื่อมแล้ว ข้อมูลในเครื่องและไฟล์ใน Drive ยังอยู่'), 'alt')) : row(pick('เลือกโฟลเดอร์ใน Google Drive', '')), dm,
+      more('dhow', 'วิธีเชื่อม ทำครั้งเดียวต่อเครื่อง', ol(['ติดตั้ง ', link('Google Drive สำหรับคอมพิวเตอร์', 'https://www.google.com/drive/download/'), ' แล้วล็อกอินบัญชีที่จะใช้เก็บข้อมูล'], 'กดเลือกโฟลเดอร์ใน Google Drive สร้างโฟลเดอร์ใหม่ 1 โฟลเดอร์ในไดรฟ์ของฉัน แล้วเลือกโฟลเดอร์นั้น', 'เครื่องอื่นให้ติดตั้งคลังพร้อมและ Google Drive ล็อกอินบัญชีเดียวกัน แล้วเลือกโฟลเดอร์เดียวกัน ข้อมูลเก่าจะมาเอง'), P('ถ้าจะเปลี่ยนบัญชี ให้ล็อกอินบัญชีใหม่ในแอป Google Drive ก่อน แล้วกดเปลี่ยน Drive')),
+      more('dwhat', 'อะไรซิงก์บ้าง และข้อควรรู้', P('ซิงก์: รุ่นหมึก ยอด ประวัติเบิกและรับเข้า กรอบช่องและจุดนับ รูปตัวอย่าง เหตุการณ์ที่ชั้น ตัวเลขการตรวจของกล้อง ชื่อหน่วยงาน และค่าคาดการณ์'), P('ไม่ซิงก์: รหัสกล้อง โทเคน LINE API key บัญชีเข้าหลังบ้าน ภาพคน และรูปในประวัติการตรวจ เครื่องใหม่ต้องใส่รหัสและสร้างบัญชีเอง และถ้า IP ของคอมเปลี่ยนต้องพิมพ์ป้าย QR ใหม่'), P('ใช้เครื่องหลักทีละเครื่อง ก่อนย้ายไปใช้อีกเครื่อง รอให้แอป Google Drive ขึ้นว่าซิงก์เสร็จ ถ้าแก้พร้อมกันสองเครื่อง โปรแกรมจะให้เลือกชุดเดียว ไม่รวมยอดให้'), P('ในไฟล์มีชื่อคนเบิกและรูปชั้นวาง ตั้งการแชร์โฟลเดอร์เป็นจำกัด อย่าเปิดให้ทุกคนที่มีลิงก์')));
   };
   // ตามความคืบหน้าของการอัปเดต และโหลดหน้าใหม่เมื่อโปรแกรมเปิดเวอร์ชันใหม่แล้ว
   const um = el('p', { className: 'upmsg', ariaLive: 'polite' }), old = Local.info.version; let ft; const follow = () => {
@@ -622,7 +633,7 @@ V.settings = () => {
       sec('org', 'ชื่อหน่วยงานบนรายงาน', S.org ? 'ตั้งแล้ว' : 'ยังไม่ได้ตั้ง', S.org, S.org || 'พิมพ์เองได้ แสดงที่หัวรายงาน PDF', form(o, () => save({ org: val('org') }), inp('org', 'ชื่อหน่วยงานหรือแผนก', { value: S.org, maxLength: 200 }), row(o))),
       sec('base', 'ที่อยู่สำหรับมือถือและ QR', S.base ? 'กำหนดเอง' : 'อัตโนมัติ', 1, S.base || S.autoBase, P('มือถือที่ต่อ Wi-Fi วงเดียวกับคอมเปิดที่อยู่นี้ได้: ' + (S.base || S.autoBase)), P('โปรแกรมหาให้เอง ก่อนพิมพ์ป้าย QR ควรให้ฝ่าย IT ตั้ง IP ของคอมให้คงที่ เพราะถ้าเลขนี้เปลี่ยนต้องพิมพ์ป้ายใหม่'), form(b, () => save({ base: val('base') }), inp('base', 'กำหนดที่อยู่เอง (ปกติเว้นว่าง)', { value: S.base, placeholder: S.autoBase }), row(b))),
       sec('upd', 'อัปเดตโปรแกรม', S.autoUpdate ? 'อัตโนมัติ' : 'ปิดอยู่', S.autoUpdate, `เวอร์ชัน ${S.version}`, u ? '' : P('ยังไม่ได้เชื่อมกับ GitHub'), el('label', { className: 'ck', htmlFor: 'autoup' }, auto, ' อัปเดตอัตโนมัติ (ปิดไว้ถ้าต้องการกลับไปใช้เวอร์ชันเก่า)'), u ? P('กดแล้วโปรแกรมจะตรวจ ดาวน์โหลด และติดตั้งเวอร์ชันใหม่ให้เลย ระหว่างติดตั้งประมาณ 1 นาที มือถือจะเบิกไม่ได้ชั่วคราว') : '', u ? row(btn('อัปเดตทันที', async () => { S.update = await Local.call('/api/update', { now: true }); follow(); }), um) : ''),
-      disk(),
+      gdrive(), disk(),
       sec('bak', 'สำรองและนำเข้าข้อมูล', 'ทุกวัน', 1, 'โปรแกรมสำรองให้เอง และนำข้อมูลจากไฟล์สำรองกลับมาได้', P('ไฟล์สำรองไม่รวมภาพคนที่มาหยิบหมึก'), P(`ไฟล์สำรองประจำวันอยู่ที่ ${S.dir}`), row(btn('บันทึกไฟล์สำรอง', async () => saveFile('stock-backup.json', JSON.stringify(await Local.call('/api/export')))), btn('นำเข้าไฟล์สำรอง', () => file.click(), 'alt'), file, yes)),
       lic); scrollTo(0, y); text(); follow();
   };
@@ -630,6 +641,8 @@ V.settings = () => {
 };
 
 let upd = null;
+// เตือนทุกหน้าเมื่อต้องเลือกชุดข้อมูล
+const driveBar = d => { const o = $('dbar'); if (o) o.remove(); if (d && d.ask) document.querySelector('main').before(el('p', { id: 'dbar', className: 'dbar' }, 'ข้อมูลในเครื่องนี้กับใน Google Drive ไม่ตรงกัน ', el('a', { href: '#settings' }, 'เลือกชุดที่จะใช้'))); };
 function show() {
   if (!items) return; const h = location.hash.slice(1), code = h.startsWith('ink-') ? h.slice(4) : null, go = code ? 'ink' : V[h] && h !== 'ink' ? h : 'stock', v = (NEED[go] || 0) > level() || (go === 'login' && !level()) ? 'login' : go === 'login' ? 'stock' : go;
   if (cur === 'shelf' && v !== 'shelf') stopCam(); if (cur !== v) cam.quad = cam.counts = null; cur = v; document.querySelectorAll('nav a').forEach(a => a.hash === '#' + (v === 'login' && go !== 'login' ? go : v) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')); upd = V[v](code); badge(); scrollTo(0, 0);
@@ -640,6 +653,7 @@ addEventListener('hashchange', () => { draft = pre || {}; pre = null; show(); })
 async function start() {
   for (; ;) { try { await Local.load(); break; } catch (e) { say(why(e), 1); await sleep(3000); } }
   db = await claude.use('db'); document.querySelectorAll('nav a').forEach(a => a.hidden = a.hash === '#login' ? level() > 0 : (NEED[a.hash.slice(1)] || 0) > level()); $('out').hidden = !Local.info.user; $('out').title = Local.info.user; $('out').onclick = async () => { try { await Local.call('/api/logout', {}); } finally { location.hash = 'stock'; location.reload(); } };
+  if (Local.info.local && !Local.watch) { const f = () => Local.call('/api/drive').then(driveBar, () => { }); f(); setInterval(f, 30000); }
   const t = setTimeout(() => say('ยังเชื่อมต่อข้อมูลไม่ได้ กำลังลองต่อ', 1), 10000), dead = e => { clearTimeout(t); say(why(e), 1); }; let gotI, gotS;
   const go = () => { if (!gotI || !gotS) return; const first = !cur; if (first && Local.watch) location.hash = 'shelf'; refresh(); if (first && Local.watch && wat) watcher(); };
   db.collection('items').onSnapshot(s => { if (!s.metadata.fromCache) clearTimeout(t); else if (s.empty) return; items = Object.assign(Object.create(null), Object.fromEntries(s.docs.filter(d => d.data().name).map(d => [d.id, { ...d.data(), code: d.id }]))); gotI = 1; go(); }, dead);

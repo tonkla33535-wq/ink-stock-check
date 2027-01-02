@@ -1,11 +1,11 @@
 // โปรแกรมหลัก: เปิดเซิร์ฟเวอร์ หน้าต่าง ไอคอนมุมจอ ตัวเฝ้ากล้อง และการอัปเดต
 const { app, BrowserWindow, Tray, Menu, dialog, safeStorage, powerSaveBlocker, session, shell } = require('electron'), path = require('path'), fs = require('fs');
-const { Store } = require('./store.js'), { Camera } = require('./camera.js'), { createServer } = require('./server.js'), { Place } = require('./place.js');
+const { Store } = require('./store.js'), { Camera } = require('./camera.js'), { createServer } = require('./server.js'), { Place } = require('./place.js'), { Drive, findRoot } = require('./drive.js');
 const PORT = +process.env.STOCK_PORT || 8321, hidden = process.argv.includes('--hidden'), ICON = path.join(__dirname, '..', 'web', 'icon.png');
 // โฟลเดอร์ข้อมูลใช้ชื่อเดิมของโปรแกรม (productName ใน package.json) ห้ามเปลี่ยน ไม่งั้นข้อมูลเดิมจะหาไม่เจอ
 if (process.env.STOCK_DATA) app.setPath('userData', process.env.STOCK_DATA);
 if (!app.requestSingleInstanceLock()) { app.quit(); return; }
-let win, watcher, tray, S, store, quitting = false, url = `http://localhost:${PORT}/`;
+let win, watcher, tray, S, store, drive, quitting = false, url = `http://localhost:${PORT}/`;
 const ffmpeg = () => require('ffmpeg-static').replace('app.asar', 'app.asar.unpacked');
 
 function page(show, q = '') {
@@ -35,7 +35,7 @@ function updates() {
 }
 
 app.on('second-instance', open); app.on('window-all-closed', () => { });
-app.on('before-quit', () => { quitting = true; }); app.on('will-quit', () => { if (S) S.close(); if (store) store.close(); store = S = null; });
+app.on('before-quit', () => { quitting = true; }); app.on('will-quit', () => { if (drive) drive.stop(); if (S) S.close(); if (store) store.close(); store = S = null; });
 app.whenReady().then(async () => {
   const spot = new Place(app.getPath('userData'), app.isPackaged ? path.dirname(process.execPath) : null);
   // ตอนเปิดเครื่อง ไดรฟ์อื่นอาจพร้อมช้ากว่าโปรแกรม
@@ -47,10 +47,12 @@ app.whenReady().then(async () => {
   const dir = spot.dir; fs.mkdirSync(dir, { recursive: true }); store = new Store(dir);
   const again = () => setTimeout(() => { quitting = true; app.relaunch({ args: process.argv.slice(1).filter(a => a !== '--hidden') }); app.quit(); }, 600);
   const place = { info: () => spot.info(), check: d => spot.check(d), drop: () => spot.drop(store), move: async (d, o) => { const to = await spot.move(store, d, o); again(); return to; }, pick: async () => { open(); const r = await dialog.showOpenDialog(win, { title: 'เลือกที่เก็บข้อมูล', buttonLabel: 'เลือกโฟลเดอร์นี้', properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; } };
+  drive = new Drive(store, { app: app.isPackaged ? path.dirname(process.execPath) : null });
+  drive.pick = async () => { open(); const at = findRoot(), r = await dialog.showOpenDialog(win, { title: 'เลือกโฟลเดอร์ใน Google Drive', buttonLabel: 'ใช้โฟลเดอร์นี้', ...(at ? { defaultPath: at } : {}), properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; };
   const can = safeStorage.isEncryptionAvailable(), seal = v => can ? 'e:' + safeStorage.encryptString(v).toString('base64') : 'p:' + v, unseal = v => v.startsWith('e:') ? safeStorage.decryptString(Buffer.from(v.slice(2), 'base64')) : v.slice(2);
-  const lic = path.join(__dirname, '..', 'LICENSE'), upd = { check: () => { }, now: () => { }, state: () => null }; S = createServer({ store, camera: new Camera(ffmpeg()), port: PORT, version: app.getVersion(), seal, unseal, updater: upd, place, pdf, license: fs.readFileSync(lic, 'utf8') + '\n\n' + fs.readFileSync(path.join(__dirname, '..', 'THIRD-PARTY-NOTICES.md'), 'utf8') });
+  const lic = path.join(__dirname, '..', 'LICENSE'), upd = { check: () => { }, now: () => { }, state: () => null }; S = createServer({ store, camera: new Camera(ffmpeg()), port: PORT, version: app.getVersion(), seal, unseal, updater: upd, place, drive, pdf, license: fs.readFileSync(lic, 'utf8') + '\n\n' + fs.readFileSync(path.join(__dirname, '..', 'THIRD-PARTY-NOTICES.md'), 'utf8') });
   try { await S.listen(); } catch (e) { dialog.showErrorBox('คลังพร้อม', e.code === 'EADDRINUSE' ? `มีโปรแกรมอื่นใช้พอร์ต ${PORT} อยู่ ปิดโปรแกรมนั้นแล้วเปิดใหม่` : 'เปิดโปรแกรมไม่ได้: ' + e.message); app.exit(1); return; }
-  Object.assign(upd, updates());
+  Object.assign(upd, updates()); drive.start();
   session.defaultSession.setPermissionRequestHandler((wc, p, cb) => cb((p === 'media' || p === 'clipboard-sanitized-write') && wc.getURL().startsWith(url))); session.defaultSession.setPermissionCheckHandler((wc, p, origin) => (p === 'media' || p === 'clipboard-sanitized-write') && url.startsWith(origin));
   session.defaultSession.on('will-download', (e, d) => d.once('done', (_, s) => { if (s === 'completed' && /\.pdf$/i.test(d.getSavePath())) shell.openPath(d.getSavePath()); }));
   if (app.isPackaged && !process.env.STOCK_DATA) app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });

@@ -271,3 +271,36 @@ test('จุดพักกล้อง: เฉพาะชั้นแรกท
   const R = require('../web/rules.js'), c = { ref: 'x', pos: { look: 'y' } }, A = { a: { rect: [0, 0, 1, 1], view: '-2' } }, S = { config: c, 'config-2': c };
   assert.equal(R.rest(S, A).id, ''); assert.equal(R.rest(S, { ...A, b: { rect: [0, 0, 1, 1] } }), null); assert.equal(R.rest({ config: c }, {}), null); assert.equal(R.rest(S, {}), null); assert.equal(R.rest({ ...S, config: { ref: 'x' } }, A), null);
 });
+
+// Google Drive จำลองด้วยโฟลเดอร์ร่วมของสองเครื่อง
+const pcs = () => { const { Drive } = require('../src/drive.js'), { Checks } = require('../src/checks.js'), G = fs.mkdtempSync(path.join(os.tmpdir(), 'gd-')), mk = n => { const s = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-'))), d = new Drive(s, { pc: n, gap: 0 }), c = new Checks(s); return { s, d, c, out: id => s.move({ code: 'A', k: 'out', n: 1, p: 'ก', dp: 'ข', id }), qty: () => (s.get('items/A') || {}).qty, end: () => { d.stop(); s.close(); } }; }; return { G, a: mk('A'), b: mk('B'), files: () => fs.readdirSync(G).filter(f => /^stockready-\d{8}-/.test(f)).sort() }; };
+test('Google Drive: เครื่องใหม่ได้ข้อมูลเก่า ใช้สลับเครื่องได้ และไม่ส่งความลับ', async () => {
+  const { G, a, b, files } = pcs(); a.s.set('items/A', item({ qty: 5 })); a.s.set('shelf/config', { rects: [1] }); a.s.set('shelf/watch', { on: true }); a.s.set('visits/v1', { at: 1 }); a.s.kv('cfg', { org: 'หน่วยงาน', line: 'TOK', rtsp: 'PASSW' }); a.s.kv('users', { boss: 'HASH' });
+  let r = await b.d.connect(G); assert.match(r.msg, /ยังไม่พบข้อมูล/); assert.equal(files().length, 0); // เครื่องว่างต้องไม่ส่งข้อมูลว่างขึ้นไป
+  r = await a.d.connect(G); assert.equal(r.bad, false); assert.equal(r.odd, true); assert.equal(files().length, 1); const raw = require('zlib').gunzipSync(fs.readFileSync(path.join(G, files()[0]))).toString(); assert(raw.includes('หน่วยงาน') && !/TOK|PASSW|HASH|visits|watch/.test(raw));
+  b.s.kv('cfg', { rtsp: 'MINE' }); b.s.set('visits/v9', { at: 1 }); await b.d.tick(); assert.equal(b.qty(), 5); assert.deepEqual(b.s.get('shelf/config'), { rects: [1] }); assert.equal(b.s.get('shelf/watch'), null); assert(b.s.get('visits/v9')); assert.deepEqual(b.s.kv('cfg'), { rtsp: 'MINE', org: 'หน่วยงาน' });
+  b.out('drive001'); await b.d.tick(); await a.d.tick(); assert.equal(a.qty(), 4); assert.equal(a.s.get('shelf/watch').on, true); a.out('drive002'); await a.d.tick(); await b.d.tick(); assert.equal(b.qty(), 3); assert.equal(b.s.get('items/A').log.length, 2);
+  const n = files().length; for (let i = 0; i < 3; i++) { await a.d.tick(); await b.d.tick(); } assert.equal(files().length, n); // ไม่มีอะไรเปลี่ยนต้องไม่เขียนเพิ่ม
+  a.end(); b.end();
+});
+test('Google Drive: แก้สองเครื่องพร้อมกันต้องให้เลือก ไม่ทับกันเอง', async () => {
+  const { G, a, b, files } = pcs(); a.s.set('items/A', item({ qty: 9 })); await a.d.connect(G); await b.d.connect(G); a.out('conf0001'); b.out('conf0002'); b.out('conf0003'); await a.d.tick(); await b.d.tick();
+  assert(b.d.state().ask && b.d.state().bad); assert.equal(b.d.state().ask.drive.pc, 'A'); assert.equal(b.qty(), 7); const n = files().length; await b.d.tick(true); assert.equal(files().length, n); await assert.rejects(() => b.d.choose('x')); await b.d.choose('mine'); assert.equal(b.d.state().ask, null); await a.d.tick(); assert.equal(a.qty(), 7); assert(fs.readdirSync(path.join(a.s.dir, 'backups')).some(f => f.startsWith('before-sync')));
+  a.out('conf0004'); b.out('conf0005'); b.out('conf0006'); await b.d.tick(); await a.d.tick(); assert(a.d.state().ask); await a.d.choose('drive'); assert.equal(a.qty(), 5); a.out('conf0007'); await a.d.tick(); await b.d.tick(); assert.equal(b.qty(), 4); assert.equal(b.d.state().ask, null);
+  // ออฟไลน์ทั้งคู่จนได้เลขลำดับเดียวกัน ต้องไม่หายเงียบ
+  a.out('conf0008'); b.s.move({ code: 'A', k: 'in', n: 5, p: 'ก', id: 'conf0009' }); const H = files(), hold = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-')); await a.d.tick(); const fa = files().find(f => !H.includes(f)); fs.renameSync(path.join(G, fa), path.join(hold, fa)); await b.d.tick(); fs.renameSync(path.join(hold, fa), path.join(G, fa)); await a.d.tick(); await b.d.tick(); assert.equal([a, b].filter(x => x.d.state().ask).length, 1); assert.deepEqual([a.qty(), b.qty()], [3, 9]);
+  a.end(); b.end();
+});
+test('Google Drive: ไฟล์ไม่ครบ โฟลเดอร์หาย เปลี่ยน Drive และเก็บไฟล์ไม่เกินกำหนด', async () => {
+  const { G, a, b, files } = pcs(), err = f => assert.rejects(f, e => !!e.th); a.s.set('items/A', item({ qty: 90 })); for (const x of ['x', '/', path.join(G, 'none'), a.s.dir, path.join(a.s.dir, 'backups')]) await err(() => a.d.connect(x)); const md = path.join(G, 'My Drive'); fs.mkdirSync(md); await err(() => a.d.connect(md)); fs.mkdirSync(path.join(md, 'หมึก')); assert.equal((await a.d.connect(path.join(md, 'หมึก'))).odd, false);
+  await a.d.connect(G); await b.d.connect(G); a.out('bad00001'); await a.d.tick(); const f = path.join(G, files().at(-1)), d = fs.readFileSync(f); fs.writeFileSync(f, d.subarray(0, d.length >> 1)); await b.d.tick(); assert.match(b.d.state().msg, /ยังมาไม่ครบ/); assert.equal(b.qty(), 90);
+  const t = Date.now() / 1000 - 7200; fs.utimesSync(f, t, t); await b.d.tick(); assert.equal(b.d.state().bad, false); fs.writeFileSync(f, d); await b.d.tick(); assert.equal(b.qty(), 89); fs.writeFileSync(path.join(G, 'งาน.txt'), 'x');
+  fs.renameSync(G, G + '-x'); await a.d.tick(); assert.match(a.d.state().msg, /ไม่พบโฟลเดอร์/); assert(!fs.existsSync(G)); a.out('bad00002'); fs.renameSync(G + '-x', G); await a.d.tick(); await b.d.tick(); assert.equal(b.qty(), 88);
+  for (let i = 0; i < 30; i++) { a.out('many00' + i); await a.d.tick(); } assert(files().length <= 22, String(files().length)); assert(fs.existsSync(path.join(G, 'งาน.txt'))); await b.d.tick(); assert.equal(b.qty(), 58);
+  const G2 = fs.mkdtempSync(path.join(os.tmpdir(), 'gd2-')); await a.d.connect(G2); await b.d.connect(G2); assert.equal(b.d.state().ask, null); a.out('new00001'); await a.d.tick(); await b.d.tick(); assert.equal(b.qty(), 57); await a.d.off(); assert.equal(a.d.state().dir, ''); assert.equal(a.qty(), 57); a.end(); b.end();
+});
+test('Google Drive: ตัวเลขการตรวจของกล้องรวมกันสองเครื่อง และล้างแล้วไม่กลับมา', async () => {
+  const { G, a, b } = pcs(), put = (x, at, n) => x.c.q.put.run(at, '', JSON.stringify({ name: 'ชั้น 1', L: [{ c: 'A', n, q: 5 }] })), t0 = Date.now() - 3 * 864e5, ats = x => x.c.list().map(r => r.at).sort(); a.s.set('items/A', item()); for (let i = 0; i < 5; i++) put(a, t0 + i * 36e5, i); put(b, t0 + 1, 9);
+  await a.d.connect(G); await b.d.connect(G); await a.d.sync(); assert.equal(ats(a).length, 6); assert.deepEqual(ats(a), ats(b)); const now = Date.now(); put(a, now - 2, 1); await a.d.sync(); put(a, now - 1, 2); await a.d.sync(); await b.d.sync(); assert.equal(ats(b).length, 8);
+  b.c.purge(Infinity); await b.d.cleared(); b.d.seen = {}; await b.d.sync(); assert.equal(ats(b).length, 0); a.end(); b.end();
+});
