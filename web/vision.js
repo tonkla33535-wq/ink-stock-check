@@ -140,6 +140,12 @@ const Vision = (() => {
     }
     const k = (fit[0][0] + fit[1][0] + fit[2][0]) / 3; return { ok: k > .33 && k < 3 && (on < w * h * .04 || o / on < .35), outside: on ? o / on : 0, fill, seen, area, blob, ch };
   }
+  /* กล้องหันกลับมาไม่ตรงเป๊ะ ขอบของจะเหลื่อมกันจนดูเหมือนของเปลี่ยน: เลื่อนเฉพาะช่องนี้ให้ทับภาพก่อนพอดีที่สุดแล้ววัดใหม่ ของที่หายหรือเพิ่มจริงจะยังต่างอยู่ คืนพื้นที่ที่ต่าง (1 = ช่องทับกันพอดีอยู่แล้ว) */
+  function recheck(cur, base, rect) {
+    const w = base.width, h = base.height, A = px(base), B = px(cur), x0 = Math.max(7, Math.round(rect[0] * w)), y0 = Math.max(7, Math.round(rect[1] * h)), x1 = Math.min(w - 7, Math.round((rect[0] + rect[2]) * w)), y1 = Math.min(h - 7, Math.round((rect[1] + rect[3]) * h)); let best = [Infinity, 0, 0];
+    for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) { let s = (Math.abs(dx) + Math.abs(dy)) * 1e-3, n = 0; for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) { const i = (y * w + x) * 3, j = ((y + dy) * w + x + dx) * 3; s += Math.min(60, Math.abs(A[i] - B[j]) + Math.abs(A[i + 1] - B[j + 1]) + Math.abs(A[i + 2] - B[j + 2])); n++; } s /= n || 1; if (s < best[0]) best = [s, dx, dy]; }
+    if (!best[1] && !best[2]) return 1; const c = mk(w, h), g = c.getContext('2d'); g.drawImage(cur, 0, 0); g.drawImage(cur, -best[1], -best[2]); if (cur.inside) c.inside = cur.inside; return analyse(c, base, [rect]).area[0];
+  }
   /* ลบของออกจากภาพ: แต่ละก้อนที่ทาไว้ หาส่วนอื่นของภาพที่ขอบรอบ ๆ เหมือนกันที่สุด (มักเป็นช่องว่างข้าง ๆ) มาวางแทน แล้วปรับสีให้ต่อเนื่อง */
   function heal(cv, mark) {
     const { width: w, height: h } = cv, out = mk(w, h), c = out.getContext('2d'); c.drawImage(cv, 0, 0); const I = c.getImageData(0, 0, w, h), D = I.data, S = D.slice(), m = new Uint8Array(w * h), done = new Uint8Array(w * h);
@@ -189,5 +195,5 @@ const Vision = (() => {
     for (const [, x, y] of C.slice(0, 6)) for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const v = at(x + i, y + j, 1); if (v > best[0]) best = [v, x + i, y + j]; }
     return { s: best[0], x: best[1] / w, y: best[2] / h };
   }
-  return { VW, mk, convex, aspect, rectify, slot, align, locate, analyse, estimate, spots, moved, offset, corners, frame, into, wide, within, size, heal, carry };
+  return { VW, mk, convex, aspect, rectify, slot, align, locate, analyse, recheck, estimate, spots, moved, offset, corners, frame, into, wide, within, size, heal, carry };
 })();

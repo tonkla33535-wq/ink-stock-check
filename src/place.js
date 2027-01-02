@@ -50,6 +50,12 @@ class Place {
   }
   count(db) { return ['docs', 'kv'].map(t => db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n); }
   verify(f) { const d = new DatabaseSync(f); try { if (Object.values(d.prepare('PRAGMA integrity_check').get())[0] !== 'ok') throw Error('integrity'); return this.count(d); } finally { d.close(); } }
+  // ไฟล์ข้อมูลเสียหรือหายไปทั้งที่เคยมี (มีไฟล์สำรองอยู่) ต้องบอกผู้ใช้ ไม่เปิดเป็นข้อมูลว่าง
+  get broken() { const f = path.join(this.dir, DB); if (!fs.existsSync(f)) return !!this.latest(); let d; try { d = new DatabaseSync(f); return Object.values(d.prepare('PRAGMA quick_check').get())[0] !== 'ok'; } catch { return true; } finally { try { d.close(); } catch { } } }
+  // ไฟล์สำรองใหม่ที่สุดที่ยังเปิดได้
+  latest() { const b = path.join(this.dir, 'backups'), L = [...ls(b).filter(f => f.endsWith('.db')).map(f => path.join(b, f)), this.safe].flatMap(f => { try { return [{ f, at: fs.statSync(f).mtimeMs }]; } catch { return []; } }).sort((x, y) => y.at - x.at); return L.find(x => { try { return this.verify(x.f).length > 0; } catch { return false; } }) || null; }
+  // เปิดจากไฟล์สำรอง หรือเริ่มใหม่ถ้าไม่มี ไฟล์ที่เสียเก็บไว้ ไม่ลบ
+  restore(b) { const t = Date.now(), d = this.dir, part = path.join(d, DB + '.part'); if (b) fs.copyFileSync(b.f, part); for (const x of ['-wal', '-shm', '']) { const p = path.join(d, DB + x); if (fs.existsSync(p)) fs.renameSync(p, path.join(d, `damaged-${t}.db${x}`)); } if (b) fs.renameSync(part, path.join(d, DB)); }
   // ลบเฉพาะไฟล์ของโปรแกรมในชุดเก่า และเฉพาะเมื่อชุดปัจจุบันใช้ได้
   drop(store) { const o = this.info().old; if (!o) throw fail('not_found', 'ไม่มีข้อมูลชุดเก่าแล้ว', 404); if (same(o.dir, store.dir) || inside(store.dir, o.dir) || !has(store.dir)) throw fail('place', 'ลบไม่ได้ เพราะยังใช้ข้อมูลชุดนี้อยู่'); for (const x of OWN) fs.rmSync(path.join(o.dir, x), { recursive: true, force: true }); try { fs.rmdirSync(o.dir); } catch { } const c = this.read(); delete c.old; this.write(c); }
 }

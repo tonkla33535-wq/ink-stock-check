@@ -314,3 +314,11 @@ test('รูปด้านหน้าของรุ่น: เปิดดู
   assert.equal((await db({ op: 'set', path: 'pics/PIC1', data: { img, at: 7 } })).s, 200); assert.equal((await call('GET', '/api/docs?c=items')).j.docs.PIC1.pic, 7); assert.equal((await call('GET', '/api/docs?c=pics')).s, 400); assert(st.dump().docs['pics/PIC1']);
   const N = lan(t); if (N) { assert.equal((await N.get('/api/item.jpg?c=PIC1')).headers.get('content-type'), 'image/jpeg'); assert.equal((await N.post('/api/db', { op: 'delete', path: 'pics/PIC1' })).status, 403); } st.load(st.dump()); assert(st.get('pics/PIC1')); st.delete('items/PIC1'); assert.equal(st.get('pics/PIC1'), null);
 });
+
+test('ไฟล์ข้อมูลเสีย: รู้ว่าเสีย กู้จากไฟล์สำรองที่ยังดี และเก็บไฟล์ที่เสียไว้', () => {
+  const { Place } = require('../src/place.js'), { Store } = require('../src/store.js'), fs = require('fs'), path = require('path'), H = fs.mkdtempSync(path.join(require('os').tmpdir(), 'bad-')), p = new Place(H), D = path.join(H, 'data');
+  assert.equal(p.broken, false); const s = new Store(D); s.set('items/A', { code: 'A', name: 'ก', qty: 4, log: [] }); s.backup(); s.close(); assert.equal(p.broken, false);
+  for (const x of ['-wal', '-shm']) fs.rmSync(path.join(D, 'stock.db' + x), { force: true }); fs.writeFileSync(path.join(D, 'stock.db'), 'x'.repeat(9000)); fs.writeFileSync(path.join(D, 'backups', 'zzz.db'), 'เสียเหมือนกัน'); assert.equal(p.broken, true);
+  p.restore(p.latest()); assert.equal(p.broken, false); const r = new Store(D); assert.equal(r.get('items/A').qty, 4); r.close(); assert.ok(fs.readdirSync(D).some(f => f.startsWith('damaged-')));
+  for (const x of ['', '-wal', '-shm']) fs.rmSync(path.join(D, 'stock.db' + x), { force: true }); assert.equal(p.broken, true, 'ไฟล์หายแต่มีไฟล์สำรอง ต้องไม่เปิดเป็นข้อมูลว่าง');
+});

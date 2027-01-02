@@ -44,6 +44,10 @@ app.whenReady().then(async () => {
     let d = ''; try { d = spot.dir; } catch { } const { response: r } = await dialog.showMessageBox({ type: 'warning', title: 'คลังพร้อม', message: 'ไม่พบที่เก็บข้อมูล', detail: `${d}\n\nตรวจว่าไดรฟ์นี้ต่ออยู่กับคอม แล้วกดลองใหม่\n\nถ้าไดรฟ์เสีย กดใช้ข้อมูลสำรองในเครื่อง ข้อมูลจะย้อนไปถึงการสำรองรายวันล่าสุด และไม่มีภาพคน`, buttons: ['ลองใหม่', 'ใช้ข้อมูลสำรองในเครื่อง', 'ปิดโปรแกรม'], defaultId: 0, cancelId: 2, noLink: true });
     if (r === 2) { app.exit(0); return; } if (r === 1) spot.reset();
   }
+  while (spot.broken) {
+    const b = spot.latest(), { response: r } = await dialog.showMessageBox({ type: 'warning', title: 'คลังพร้อม', message: 'เปิดไฟล์ข้อมูลไม่ได้', detail: 'ไฟล์ข้อมูลอาจเสียจากไฟดับหรือดิสก์มีปัญหา ไฟล์เดิมจะเก็บไว้ ไม่ลบ\n\n' + (b ? `มีไฟล์สำรองเมื่อ ${new Date(b.at).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })} รายการหลังจากนั้นจะหายไป ควรตรวจนับของจริงหลังกู้` : 'ไม่พบไฟล์สำรองที่ใช้ได้ในเครื่องนี้ ถ้ามีไฟล์สำรองที่บันทึกไว้เอง ให้เริ่มใหม่แล้วนำเข้าไฟล์นั้นในหน้าตั้งค่า'), buttons: [b ? 'ใช้ไฟล์สำรองนี้' : 'เริ่มใหม่แบบว่าง', 'ลองใหม่', 'ปิดโปรแกรม'], defaultId: 1, cancelId: 2, noLink: true });
+    if (r === 2) { app.exit(0); return; } if (r === 0) try { spot.restore(b); } catch (e) { dialog.showErrorBox('คลังพร้อม', 'กู้ข้อมูลไม่สำเร็จ: ' + e.message); }
+  }
   const dir = spot.dir; fs.mkdirSync(dir, { recursive: true }); store = new Store(dir);
   const again = () => setTimeout(() => { quitting = true; app.relaunch({ args: process.argv.slice(1).filter(a => a !== '--hidden') }); app.quit(); }, 600);
   const place = { info: () => spot.info(), check: d => spot.check(d), drop: () => spot.drop(store), move: async (d, o) => { const to = await spot.move(store, d, o); again(); return to; }, pick: async () => { open(); const r = await dialog.showOpenDialog(win, { title: 'เลือกที่เก็บข้อมูล', buttonLabel: 'เลือกโฟลเดอร์นี้', properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; } };
