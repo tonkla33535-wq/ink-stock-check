@@ -30,11 +30,11 @@ class Drive {
     if (dir === path.parse(dir).root || ROOTS.includes(path.basename(dir))) no('สร้างโฟลเดอร์ใหม่ใน Google Drive ก่อน แล้วเลือกโฟลเดอร์นั้น'); if (inside(dir, this.s.dir) || inside(this.s.dir, dir) || (this.app && inside(dir, this.app))) no('เลือกโฟลเดอร์ของโปรแกรมไม่ได้ เลือกโฟลเดอร์ใน Google Drive');
     try { if (!(await P.stat(dir)).isDirectory()) throw 0; } catch { no('ไม่พบโฟลเดอร์นี้ ดูว่าแอป Google Drive เปิดอยู่'); } const t = path.join(dir, `.stockready-${process.pid}.tmp`); try { await P.writeFile(t, 'x'); await P.unlink(t); } catch { no('เขียนไฟล์ในโฟลเดอร์นี้ไม่ได้ ถ้าเป็นโฟลเดอร์ที่คนอื่นแชร์ ต้องได้สิทธิ์เอดิเตอร์'); } return dir;
   }
-  async connect(dir) { dir = await this.check(dir); await this.idle(); this.st = { dir, pc: this.st.pc || randomBytes(6).toString('hex') }; this.reset(); await this.tick(true); return { ...this.state(), odd: !LOOKS.test(dir) }; }
-  async off() { await this.idle(); this.st = { pc: this.st.pc }; this.reset(); return this.state(); }
+  async connect(dir) { dir = await this.check(dir); await this.idle(); const was = this.st; if (was.dir && was.dir !== dir && !this.ask) await this.tick(true); /* ส่งรายการล่าสุดไป Drive เดิมก่อนเปลี่ยน */ await this.idle(); this.st = { dir, pc: was.pc || randomBytes(6).toString('hex'), ...(was.used ? { used: 1, wait: 1 } : {}) }; this.reset(); await this.tick(true); return { ...this.state(), odd: !LOOKS.test(dir) }; }
+  async off() { await this.idle(); this.st = { pc: this.st.pc, used: this.st.used }; this.reset(); return this.state(); }
   reset() { this.ask = null; this.msg = ''; this.bad = false; this.dirty = true; this.pushed = this.checked = 0; this.seen = {}; }
   async idle() { for (let i = 0; this.busy; i++) { if (i > 100) throw fail('busy', 'กำลังซิงก์อยู่ รอสักครู่แล้วลองใหม่', 409); await new Promise(r => setTimeout(r, 100)); } }
-  async choose(w) { if (!['drive', 'mine'].includes(w)) throw fail('invalid_argument'); await this.idle(); if (!this.ask) throw fail('drive', 'ข้อมูลตรงกันแล้ว ไม่ต้องเลือก'); await this.tick(true, { w, id: this.ask.id }); return this.state(); }
+  async choose(w) { if (!['drive', 'mine', 'empty'].includes(w)) throw fail('invalid_argument'); await this.idle(); if (!this.ask) throw fail('drive', 'ข้อมูลตรงกันแล้ว ไม่ต้องเลือก'); await this.tick(true, { w, id: this.ask.id }); return this.state(); }
   async sync() { await this.idle(); await this.tick(true); return this.state(); }
 
   async tick(force = false, pick = null) {
@@ -56,22 +56,28 @@ class Drive {
     if (head && head.id !== st.id) {
       // จากตรงนี้ถึงตอนรับข้อมูลทำรวดเดียว รายการที่เบิกระหว่างอ่านไฟล์จึงไม่หาย
       const m = this.mine(), h = hash(m), same = h === D.hash, ahead = st.id && D.chain.includes(st.id) && h === st.hash, fresh = !st.id && this.empty(m), use = pick && pick.id === head.id ? pick.w : '';
-      if (same) { this.st = { ...st, id: head.id, seq: head.seq, hash: h, chain: D.chain, at: D.at }; done(); }
-      else if (ahead || fresh || use === 'drive') { this.take(D); if (!st.id) this.s.kv('moveSince', Date.now()); /* ไม่ส่ง LINE เรื่องเก่าซ้ำ */ this.st = { ...st, id: head.id, seq: head.seq, hash: hash(this.mine()), chain: D.chain, at: Date.now() }; done(); this.dirty = true; }
+      if (same) { this.st = { ...st, used: 1, wait: 0, id: head.id, seq: head.seq, hash: h, chain: D.chain, at: D.at }; done(); }
+      else if (ahead || fresh || use === 'drive') { this.take(D); if (!st.id) { this.s.kv('moveSince', Date.now()); /* ไม่ส่ง LINE เรื่องเก่าซ้ำ */ if (use) this.wipe(); } this.st = { ...st, used: 1, wait: 0, id: head.id, seq: head.seq, hash: hash(this.mine()), chain: D.chain, at: Date.now() }; done(); this.dirty = true; }
       else if (use === 'mine') { await this.push(dir, { seq: head.seq, chain: [...D.chain, head.id] }, L); done(); }
-      else { const n = o => Object.keys(o.docs).filter(p => p.startsWith('items/')).length, last = o => Object.entries(o.docs).reduce((a, [p, d]) => p.startsWith('items/') ? (d.log || []).reduce((x, l) => Math.max(x, l.at), a) : a, 0); this.ask = { id: head.id, drive: { pc: String(D.pc).slice(0, 40), at: D.at, items: n(D), last: last(D) }, mine: { items: n(m), last: last(m) } }; say('ข้อมูลในเครื่องนี้กับใน Google Drive ไม่ตรงกัน เลือกชุดที่จะใช้', true); return; }
+      else { const n = o => Object.keys(o.docs).filter(p => p.startsWith('items/')).length, last = o => Object.entries(o.docs).reduce((a, [p, d]) => p.startsWith('items/') ? (d.log || []).reduce((x, l) => Math.max(x, l.at), a) : a, 0); this.ask = { id: head.id, fresh: !st.id, drive: { pc: String(D.pc).slice(0, 40), at: D.at, items: n(D), last: last(D) }, mine: { items: n(m), last: last(m) } }; say('ข้อมูลในเครื่องนี้กับใน Google Drive ไม่ตรงกัน เลือกชุดที่จะใช้', true); return; }
     } else if (force || this.dirty || Date.now() - this.pushed > 10 * 60000) {
-      const m = this.mine(); if (!head && !st.id && this.empty(m)) { done(); say('ยังไม่พบข้อมูลในโฟลเดอร์นี้ ถ้าเคยใช้ที่เครื่องอื่น รอให้แอป Google Drive ซิงก์เสร็จ'); return; }
+      const m = this.mine(); if (!head && !st.id && this.empty(m)) { done(); say('ยังไม่พบข้อมูลในโฟลเดอร์นี้ ถ้าเคยใช้ที่เครื่องอื่น รอให้แอป Google Drive ซิงก์เสร็จ ถ้าเริ่มใหม่ จะส่งเองเมื่อเพิ่มรุ่นแรก'); return; }
+      if (!head && !st.id && st.wait) { // เปลี่ยน Drive แล้วโฟลเดอร์ใหม่ว่าง: ไม่ส่งข้อมูลจนกว่าจะเลือก
+        const use = pick && pick.id === 'new' ? pick.w : ''; if (use === 'empty') { this.s.load({ app: 'stock-check', docs: {} }, { tag: 'before-sync' }); this.wipe(); this.st = { ...st, wait: 0 }; done(); say('เริ่มข้อมูลใหม่แล้ว จะส่งขึ้น Drive เมื่อเพิ่มรุ่นแรก'); return; }
+        if (use !== 'mine') { const n = Object.keys(m.docs).filter(p => p.startsWith('items/')).length; this.ask = { id: 'new', mine: { items: n } }; say('โฟลเดอร์นี้ยังว่าง และยังไม่ได้ส่งข้อมูลไป เลือกว่าจะทำอย่างไร'); return; } force = true;
+      }
       if (!head || hash(m) !== st.hash) { if (force || Date.now() - this.pushed >= this.gap) { await this.push(dir, { seq: st.seq || 0, chain: [...(st.chain || []), ...(st.id ? [st.id] : [])] }, L); done(); } } else { this.dirty = false; done(); }
     } else done();
     if (!this.dead && (force || Date.now() - this.checked > 36e5 || names.some(f => this.news(f)))) await this.checks(dir, names);
   }
   // รับข้อมูลจาก Drive: สำรองชุดในเครื่องก่อนทุกครั้ง
   take(D) { this.s.load(D, { tag: 'before-sync', keep: OWN }); const c = this.s.kv('cfg') || {}; for (const k of CFG) if (D.cfg[k] !== undefined) c[k] = D.cfg[k]; else delete c[k]; this.s.kv('cfg', c); }
+  // เปลี่ยนไปใช้ข้อมูลชุดอื่น: ตัวเลขที่กล้องตรวจของชุดเดิมต้องไม่ปนไปกับชุดใหม่
+  wipe() { if (this.has()) { this.s.db.exec('DELETE FROM checks; DELETE FROM checkpics'); this.s.emit('change', 'checks', 'checks'); } }
   async push(dir, from, L) {
     const m = this.mine(), h = hash(m), id = randomBytes(6).toString('hex'), seq = from.seq + 1, chain = from.chain.slice(-200), at = Date.now(), f = `stockready-${pad(seq, 8)}-${id}.json.gz`; this.dirty = false;
     try { await this.write(path.join(dir, f), { app: 'stock-check', v: V, at, pc: this.pc, chain, hash: h, ...m }); } catch (e) { this.dirty = true; throw e; } if (this.dead) return;
-    this.pushed = at; this.st = { ...this.st, id, seq, hash: h, chain, at };
+    this.pushed = at; this.st = { ...this.st, used: 1, wait: 0, id, seq, hash: h, chain, at };
     // เก็บ 20 ไฟล์ล่าสุด และไฟล์สุดท้ายของแต่ละวันอีก 14 วัน
     const day = {}, old = L.slice(0, -(KEEP - 1)); for (const x of old) try { const t = (await P.stat(path.join(dir, x))).mtimeMs; if (at - t < KEEPDAYS * DAY) day[dayOf(t)] = x; } catch { } const stay = new Set(Object.values(day)); for (const x of old) if (!stay.has(x)) await P.unlink(path.join(dir, x)).catch(() => { });
   }
@@ -80,13 +86,15 @@ class Drive {
   news(f) { const m = CHECK.exec(f); return m && m[2] !== this.st.pc && !(f in this.seen); }
   has() { return !!this.s.db.prepare("SELECT 1 FROM sqlite_master WHERE name='checks'").get(); }
   async checks(dir, names) {
-    if (!this.has()) return; this.checked = Date.now(); const pc = this.st.pc, since = (this.s.kv('driveChecks') || {})[dir] || 0, clear = this.s.kv('checksCleared') || 0, rows = this.s.db.prepare('SELECT at,view,data FROM checks WHERE at>=? ORDER BY at,view').all(since ? new Date(since).setHours(0, 0, 0, 0) : 0), G = {}; for (const r of rows) (G[dayOf(r.at)] = G[dayOf(r.at)] || []).push([r.at, r.view, r.data]);
-    for (const [d, rows] of Object.entries(G)) { await this.write(path.join(dir, `stockready-checks-${d}-${pc}.json.gz`), { app: 'stock-check', v: V, rows }); if (this.dead) return; } if (rows.length) this.s.kv('driveChecks', { [dir]: rows.at(-1).at });
+    if (!this.has()) return; this.checked = Date.now(); const pc = this.st.pc, since = (this.s.kv('driveChecks') || {})[dir] || 0, clear = this.s.kv('checksCleared') || 0, mark = async p => { const s = await P.stat(p); return s.size + '/' + s.mtimeMs; };
+    // อ่านก่อนเขียน รวมไฟล์ของเครื่องนี้เอง เผื่อเพิ่งกลับมาใช้ข้อมูลชุดเดิม
     const put = this.s.db.prepare('INSERT INTO checks VALUES(?,?,?) ON CONFLICT(at,view) DO NOTHING'), lim = Date.now() - 366 * DAY; let n = 0;
     for (const f of names) {
-      const m = CHECK.exec(f); if (!m) continue; const p = path.join(dir, f); if (m[1] < dayOf(lim)) { await P.unlink(p).catch(() => { }); continue; } if (m[2] === pc) continue;
-      try { const s = await P.stat(p), k = s.size + '/' + s.mtimeMs; if (this.seen[f] === k) continue; const D = JSON.parse(await unzip(await P.readFile(p))); if (this.dead) return; for (const r of D.rows) if (Array.isArray(r) && Number.isSafeInteger(r[0]) && r[0] > clear && r[0] > lim && /^(-\d{1,6})?$/.test(r[1]) && Array.isArray(JSON.parse(r[2]).L)) n += Number(put.run(r[0], r[1], r[2]).changes); this.seen[f] = k; } catch (e) { this.seen[f] = ''; console.error('drive checks', e.code || e.message); } // ไฟล์ยังมาไม่ครบ ลองใหม่รอบหน้า
+      const m = CHECK.exec(f); if (!m) continue; const p = path.join(dir, f); if (m[1] < dayOf(lim)) { await P.unlink(p).catch(() => { }); continue; }
+      try { const k = await mark(p); if (this.seen[f] === k) continue; const D = JSON.parse(await unzip(await P.readFile(p))); if (this.dead) return; for (const r of D.rows) if (Array.isArray(r) && Number.isSafeInteger(r[0]) && r[0] > clear && r[0] > lim && /^(-\d{1,6})?$/.test(r[1]) && Array.isArray(JSON.parse(r[2]).L)) n += Number(put.run(r[0], r[1], r[2]).changes); this.seen[f] = k; } catch (e) { this.seen[f] = ''; console.error('drive checks', e.code || e.message); } // ไฟล์ยังมาไม่ครบ ลองใหม่รอบหน้า
     }
+    const rows = this.s.db.prepare('SELECT at,view,data FROM checks WHERE at>=? ORDER BY at,view').all(since ? new Date(since).setHours(0, 0, 0, 0) : 0), G = {}; for (const r of rows) (G[dayOf(r.at)] = G[dayOf(r.at)] || []).push([r.at, r.view, r.data]);
+    for (const [d, rows] of Object.entries(G)) { const f = `stockready-checks-${d}-${pc}.json.gz`, p = path.join(dir, f); await this.write(p, { app: 'stock-check', v: V, rows }); if (this.dead) return; this.seen[f] = await mark(p); } if (rows.length) this.s.kv('driveChecks', { [dir]: rows.at(-1).at });
     if (n) this.s.emit('change', 'checks', 'checks');
   }
   // ล้างประวัติการตรวจ: ไม่ให้ตัวเลขเก่ากลับมาจาก Drive
